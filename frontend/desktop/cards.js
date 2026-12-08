@@ -34,9 +34,7 @@ export class Cards {
     if (!this.settings().record_open || this.opening.has(video.id)) return;
     this.opening.add(video.id);
     try {
-      const result = await send("/api/history/open", this.historyPayload(video), "POST", { keepalive: true });
-      this.notify(result.added ? "元サイトを開いた履歴を記録しました。再生は未確認です。"
-        : "同じ動画を60秒以内に開いた履歴は1件にまとめています。再生は未確認です。");
+      await send("/api/history/open", this.historyPayload(video), "POST", { keepalive: true });
       await this.onRecorded();
     } catch (error) {
       this.notify("履歴を保存できませんでした。" + error.message, true);
@@ -95,8 +93,7 @@ export class Cards {
           Object.assign(video, state);
           for (const item of buttons) item.setAttribute("aria-pressed", String(video[item.dataset.field]));
           if (listKind === field && !video[field]) card.remove();
-          const preferenceNotice = this.settings().recommendations ? "次のホーム表示から好みに反映します。" : "";
-          this.notify(label + (video[field] ? "に登録しました。" + preferenceNotice : "を解除しました。"));
+          this.notify(label + (video[field] ? "しました。" : "を解除しました。"));
           this.onLibraryChange(video);
         } catch (error) {
           if (error.latest) {
@@ -117,7 +114,7 @@ export class Cards {
         manual.disabled = true;
         try {
           await send("/api/history/manual", this.historyPayload(video));
-          manual.textContent = "視聴の申告を記録しました";
+          manual.textContent = "記録済み";
           await this.onRecorded();
         } catch (error) { this.notify(error.message, true); }
         finally { manual.disabled = false; }
