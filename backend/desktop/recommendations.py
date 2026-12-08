@@ -66,15 +66,16 @@ class QuotaTracker:
                                      (self.day(),)).fetchone()
         return row[0] if row else 0
 
-    def start_refresh(self):
+    def start_refresh(self, condition=""):
         now = self.now()
+        purpose = "home_refresh" + (":" + condition if condition else "")
         with self.database.connect(write=True) as connection:
-            row = connection.execute("SELECT cooldown_until FROM api_usage WHERE day='all' AND provider='all' AND purpose='home_refresh'").fetchone()
+            row = connection.execute("SELECT cooldown_until FROM api_usage WHERE day='all' AND provider='all' AND purpose=?", (purpose,)).fetchone()
             if row and row[0] and row[0] > now.isoformat():
                 return max(1, int((datetime.fromisoformat(row[0]) - now).total_seconds()) + 1)
-            connection.execute("""INSERT INTO api_usage VALUES ('all','all','home_refresh',0,?)
+            connection.execute("""INSERT INTO api_usage VALUES ('all','all',?,0,?)
                 ON CONFLICT(day,provider,purpose) DO UPDATE SET cooldown_until=excluded.cooldown_until""",
-                               ((now + timedelta(seconds=60)).isoformat(),))
+                               (purpose, (now + timedelta(seconds=60)).isoformat()))
         return 0
 
 
@@ -178,7 +179,7 @@ class RecommendationService:
             self.snapshots.popitem(last=False)
         return identifier
 
-    def _snapshot_page(self, identifier, target, genre, offset):
+    def _snapshot_page(self, identifier, target, genre, offset, feed="auto"):
         """履歴の追加では続行し、削除・反映設定変更・期限切れでは旧候補を返さない。"""
         snapshot = self.snapshots.get(identifier)
         if not snapshot or snapshot["expires_at"] <= utc_now():
@@ -187,6 +188,8 @@ class RecommendationService:
         if snapshot["target"] != target or snapshot["genre"] != genre or type(offset) is not int or offset < 0:
             raise HTTPException(410, "表示条件が変わりました。ホームを開き直してください。")
         response = snapshot["response"]
+        if feed != "auto" and feed != response["mode"]:
+            raise HTTPException(410, "表示する一覧が変わりました。ホームを開き直してください。")
         if response["home_reset_generation"] != self.runtime.database.home_reset_generation():
             self.snapshots.pop(identifier, None)
             raise HTTPException(409, "履歴・設定が変更されました。ホームを開き直してください。")
@@ -197,16 +200,29 @@ class RecommendationService:
                 "reasons": {video.id: response["reasons"][video.id] for video in selected if video.id in response["reasons"]},
                 "recommendation_requests": self.runtime.quota.used()}
 
-    def get(self, target="all", genre="all", page=None):
+    def get(self, target="all", genre="all", page=None, feed="auto"):
         preference = self.profile()
         if page:
             token = self.pages.decode(page)
-            return self._snapshot_page(token.get("snapshot"), target, genre, token.get("offset"))
-        mode = "personalized" if preference["count"] and preference["seeds"] else "popular"
+            return self._snapshot_page(token.get("snapshot"), target, genre, token.get("offset"), feed)
+        mode = feed if feed != "auto" else "personalized" if preference["count"] and preference["seeds"] else "popular"
         notice = "好みから検索する話題を選べなかったため、人気動画を表示します。" if preference["count"] and not preference["seeds"] else ""
         key = self.condition(target, genre, mode)
         generation = self.runtime.database.generation()[0]
         reset_generation = self.runtime.database.home_reset_generation()
+        feed_state = "ready"
+        if mode == "personalized":
+            if not self.runtime.database.settings()["recommendations"]:
+                feed_state, notice = "disabled", "設定でおすすめをオンにできます。"
+            elif not preference["count"]:
+                feed_state, notice = "no_preferences", "動画を見たり、いいね・保存をするとおすすめが表示されます。"
+            elif not preference["seeds"]:
+                feed_state, notice = "no_topics", "おすすめに使える好みがまだありません。"
+        if feed_state != "ready":
+            return {"mode": mode, "feed": mode, "state": feed_state, "items": [], "sources": {},
+                    "next_page": None, "generation": generation, "home_reset_generation": reset_generation,
+                    "refresh_due": False, "fetched_at": None, "ranked_at": None, "batch_id": None,
+                    "reasons": {}, "notice": notice, "recommendation_requests": self.runtime.quota.used()}
         with self.runtime.database.connect() as connection:
             row = connection.execute("SELECT * FROM recommendation_batches WHERE condition_hash=? AND expires_at>? ORDER BY fetched_at DESC LIMIT 1",
                                      (key, utc_now())).fetchone()
@@ -223,7 +239,7 @@ class RecommendationService:
                         self.snapshots.pop(identifier, None)
                 row = None
         if not row:
-            return {"mode": mode, "items": [], "sources": {}, "next_page": None,
+            return {"mode": mode, "feed": mode, "state": "ready", "items": [], "sources": {}, "next_page": None,
                     "generation": generation, "refresh_due": True, "fetched_at": None, "ranked_at": None,
                     "home_reset_generation": reset_generation,
                     "batch_id": None, "reasons": {}, "notice": notice, "recommendation_requests": self.runtime.quota.used()}
@@ -248,7 +264,7 @@ class RecommendationService:
             reasons = data.get("reasons", {})
         age = (datetime.now(timezone.utc) - datetime.fromisoformat(row["fetched_at"])).total_seconds()
         response = {
-            "mode": mode, "sources": data["sources"], "generation": generation,
+            "mode": mode, "feed": mode, "state": "ready", "sources": data["sources"], "generation": generation,
             "home_reset_generation": reset_generation, "batch_id": row["batch_id"],
             "refresh_due": age >= REFRESH_SECONDS, "fetched_at": row["fetched_at"],
             "ranked_at": ranked_at, "reasons": reasons, "notice": notice,
@@ -256,23 +272,26 @@ class RecommendationService:
         identifier = self._remember_snapshot(target, genre, videos, response, row["expires_at"])
         return self._snapshot_page(identifier, target, genre, 0)
 
-    async def refresh(self, target="all", genre="all", mode="auto"):
+    async def refresh(self, target="all", genre="all", mode="auto", feed="auto"):
         requested_at = datetime.now(timezone.utc)
         async with self.lock:
-            existing = self.get(target, genre)
+            existing = self.get(target, genre, feed=feed)
+            if existing["state"] != "ready":
+                return existing
             # 同時に更新を要求した別タブへは、先に終えた同じ更新の結果を返す。
             if existing["fetched_at"] and datetime.fromisoformat(existing["fetched_at"]) >= requested_at:
                 return existing
             if mode == "auto" and not existing["refresh_due"]:
                 return existing
-            delay = self.runtime.quota.start_refresh()
+            delay = self.runtime.quota.start_refresh(self.condition(target, genre, existing["mode"]))
             if delay:
                 return {**existing, "retry_after_seconds": delay,
                         "notice": f"候補の再取得はあと{delay}秒後にできます。"}
             preference = self.profile()
             generation = self.runtime.database.generation()[0]
+            reset_generation = self.runtime.database.home_reset_generation()
             key_generation = self.runtime.key_generation
-            personal = bool(preference["count"] and preference["seeds"])
+            personal = existing["mode"] == "personalized"
             selected = ["youtube", "niconico"] if target == "all" else [target]
             queries = preference["seeds"] if personal else [""]
             mode_name = "personalized" if personal else "popular"
@@ -320,7 +339,7 @@ class RecommendationService:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
                 raise
-            if generation != self.runtime.database.generation()[0] or key_generation != self.runtime.key_generation:
+            if reset_generation != self.runtime.database.home_reset_generation() or key_generation != self.runtime.key_generation:
                 raise HTTPException(409, "取得中に好み・キー・設定が変わりました。ホームを開き直してください。")
             if not gathered and not any(source["status"] == "empty" for source in sources.values()):
                 if existing["batch_id"]:
@@ -342,5 +361,5 @@ class RecommendationService:
                 connection.execute("INSERT INTO recommendation_batches VALUES (?,?,?,?,?,?,?,?)",
                     (batch, condition, json.dumps(payload, ensure_ascii=False), now.isoformat(), now.isoformat(),
                      generation, mode_name, (now + timedelta(hours=24)).isoformat()))
-            return self.get(target, genre)
+            return self.get(target, genre, feed=feed)
 

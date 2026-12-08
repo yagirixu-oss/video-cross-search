@@ -2,6 +2,7 @@
 
 起動方法は `python -m desktop.launcher` または配布用exe/app。従来の `uvicorn app.main:app` とは認証・保存先が異なる。
 待受先は127.0.0.1のみ。画面と同一オリジンを使う。別ポートのLive ServerへCORSを許可しない。
+ニコニコ用の専用HTML/JS/CSSのGETだけ、同一ポートのlocalhost別名を許可する。本体画面・API・認証は別名ではアクセスできない。
 
 ## セッション
 
@@ -18,13 +19,13 @@
 | メソッド・パス | 入力と動作 |
 | --- | --- |
 | GET /api/settings | 設定、キー設定済みか、保存先、好みのgeneration、版。キー本体は返さない。 |
-| PATCH /api/settings | onboarding_complete、record_open、record_playback、recommendations、personalized_searchの必要なboolだけ。 |
+| PATCH /api/settings | onboarding_complete、record_open、record_playback、recommendations、personalized_searchの必要なboolと、default_video_action=internal/external。開き方の変更だけでは推薦・記録許可を無効化しない。 |
 | PUT /api/settings/youtube-key | `{"key":"本人のキー"}`。カテゴリAPIで接続確認後、OSの資格情報ストアへ保存。失敗時は既存設定を保持。 |
 | DELETE /api/settings/youtube-key | キーを削除。履歴・いいね・保存は残す。古いキーの候補・検索キャッシュは破棄。 |
 | GET /api/genres | all、music、gameと表示名。 |
-| GET /api/search | 従来のq・target・sort・period・youtube_format・personalized・cursorにgenreを追加。検索補正の信号は履歴だけ。 |
-| GET /api/home | target=all/youtube/niconico、genre=all/music/game、任意のpage。外部API検索は行わず、候補と更新要否を返す。 |
-| POST /api/home/refresh | target、genre、mode=auto/manual。候補がない・期限切れ・手動更新時に取得。60秒の連打制限とYouTubeおすすめ用の20回/日を適用。 |
+| GET /api/search | q・target・sort・period・youtube_format・personalized・cursor・genre。単独サイトでも合計12本を目標に不足分を補充。検索補正の信号は履歴だけ。 |
+| GET /api/home | target=all/youtube/niconico、genre=all/music/game、feed=auto/popular/personalized、任意のpage。外部API検索は行わず、候補と更新要否を返す。 |
+| POST /api/home/refresh | target、genre、feed、mode=auto/manual。候補がない・期限切れ・手動更新時に取得。同条件60秒の連打制限とホーム共有のYouTube検索20回/日を適用。 |
 | GET /api/library | kind=liked/saved、任意のpage。24件ずつ。期限切れの動画情報だけID照会で更新。 |
 | PUT /api/library/{platform}/{video_id} | liked、savedの必要なboolとexpected_revision。反転命令ではなく希望する状態を送る。 |
 | GET /api/history | 件数と最新100件。OSユーザーのプロフィールで本人を区別。 |
@@ -39,6 +40,9 @@
 
 検索のVideoにnative_genre、common_genre、liked、saved、library_revisionを追加した。
 ホームはitems、mode、sources、next_page、generation、batch_id、fetched_at、ranked_at、refresh_due、reasons等を返す。
+ホームのfeed指定時はstate=ready/disabled/no_preferences/no_topicsで空の理由も返す。指定省略のautoは旧呼出との互換用。
+検索はdisplay_goal=12、stop_reasons（filled/exhausted/fetch_limit/deadline/provider_error）を返す。
+YouTubeの種類指定は50候補ずつ取得。1操作で各サイト最大3ページ・全体20秒まで。未表示候補を保持し、同じ続きトークンの再送は同じページを返す。
 libraryのunavailable_metadataは情報を再確認できなかったID。登録関係を失わず、元サイトリンクと解除操作を提供する。
 
 ## 保存の競合とページ送り
@@ -46,7 +50,7 @@ libraryのunavailable_metadataは情報を再確認できなかったID。登録
 登録状態が希望どおりなら、同じPUTの再送を成功として返す。値が変わる更新でrevisionが異なる場合は409と最新状態を返す。
 片方だけ指定したときはもう片方を変えない。両方解除したら登録行を削除する。
 検索・ホーム・一覧のカーソルは別形式。条件や世代を変えて使い回さない。
-失効は410、ホーム途中の好み変更は409。自動的に別の検索結果へすり替えない。
+失効は410、ホーム途中の履歴削除・推薦設定変更・キー変更等の無効化は409。通常の履歴・いいね・保存の追加だけでは閲覧中の続きを失効させない。
 
 ## 旧DB取り込み
 

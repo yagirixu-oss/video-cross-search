@@ -1,6 +1,7 @@
 import { initialize, request, send, query } from "./api.js";
 import { Cards } from "./cards.js";
 import { PlayerController } from "./player.js";
+import { HomeFeedController } from "./home-feed.js";
 import { synchronizeHomeFocus } from "./home-focus.js";
 
 const $ = selector => document.querySelector(selector);
@@ -9,7 +10,6 @@ const state = {
   searchConditions: null, library: null, migration: null
 };
 const controllers = new Map();
-let refreshTimer;
 
 function notify(message, error = false) {
   $("#message").textContent = message;
@@ -58,50 +58,21 @@ function homeConditions() {
   return { target: $("#home-target").value, genre: $("#home-genre").value };
 }
 
-function showHome(data, append = false) {
-  state.home = data;
-  $("#home-title").textContent = data.mode === "personalized" ? "あなたへのおすすめ" : "最近30日の人気動画";
-  $("#home-description").textContent = data.mode === "personalized"
-    ? "履歴・いいね・保存の好みを使い、このアプリで選んだ候補です。"
-    : "最近30日に公開された動画を、各サイトの再生数順で取得しています。サイトの公式総合ランキングとは異なります。";
-  cards.render($("#home-grid"), data.items, { append, reasons: data.reasons });
-  const fetched = data.fetched_at ? "候補の取得：" + new Date(data.fetched_at).toLocaleString("ja-JP") : "候補をまだ取得していません。";
-  const count = $("#home-grid").childElementCount;
-  $("#home-status").textContent = `${count}本表示 · ${fetched} ${data.notice || ""}`;
-  if (count && !data.next_page) $("#home-status").textContent += " 取得済みの候補はここまでです。";
-  $("#home-more").hidden = !data.next_page;
-  warnings("#home-warnings", data.sources);
-  if (data.retry_after_seconds) {
-    clearTimeout(refreshTimer);
-    const button = $("#home-refresh");
-    button.dataset.disabledUntil = String(Date.now() + data.retry_after_seconds * 1000);
-    button.disabled = true;
-    refreshTimer = setTimeout(() => {
-      delete button.dataset.disabledUntil;
-      button.disabled = false;
-    }, data.retry_after_seconds * 1000);
-  }
-}
+const homeFeeds = [
+  new HomeFeedController("popular", "home", cards, () => state.view === "home", homeConditions,
+    data => { state.home = data; }, warnings),
+  new HomeFeedController("personalized", "recommendation", cards, () => state.view === "home", homeConditions,
+    data => { state.home = data; }, warnings)
+];
 
-async function loadHome({ page = null, manual = false, auto = true } = {}) {
-  const controller = begin("home");
-  const conditions = homeConditions();
-  $("#home-more").hidden = true;
-  $("#home-status").textContent = "候補を確認しています…";
-  try {
-    let data = await request(query("/api/home", { ...conditions, page }), { signal: controller.signal });
-    if (controller.signal.aborted || state.view !== "home") return;
-    showHome(data, Boolean(page));
-    if (!page && (manual || auto && data.refresh_due)) {
-      $("#home-more").hidden = true;
-      $("#home-status").textContent += " 候補を更新しています…";
-      data = await send("/api/home/refresh", { ...conditions, mode: manual ? "manual" : "auto" }, "POST",
-        { timeout: 35000, signal: controller.signal });
-      if (!controller.signal.aborted && state.view === "home") showHome(data);
-    }
-  } catch (error) {
-    if (!controller.signal.aborted) $("#home-status").textContent = "候補の確認を完了できませんでした。ホームを開き直してください。";
-    throw error;
+let homeLoadSequence = 0;
+async function loadHome(options = {}) {
+  const sequence = ++homeLoadSequence;
+  // 初回の共有利用枠は人気から使う。失敗しても次の段は独立して取得する。
+  for (const feed of homeFeeds) {
+    if (sequence !== homeLoadSequence || state.view !== "home") return;
+    try { await feed.load(options); }
+    catch (error) { if (error.name !== "AbortError") notify(error.message, true); }
   }
 }
 
@@ -123,7 +94,7 @@ async function executeSearch(cursor = null) {
   let data;
   try {
     data = await request(query("/api/search", { ...state.searchConditions, cursor }),
-      { signal: controller.signal, timeout: 20000, acceptStatuses: [502] });
+      { signal: controller.signal, timeout: 30000, acceptStatuses: [502] });
   } catch (error) {
     if (!controller.signal.aborted) {
       $("#search-status").textContent = "検索を完了できませんでした。検索し直してください。";
@@ -139,6 +110,9 @@ async function executeSearch(cursor = null) {
     regular: "通常動画候補", shorts: "ショート候補", unknown: "未判定" };
   $("#search-status").textContent = `「${condition.q}」 · ${[condition.target, condition.genre, condition.sort, condition.period, condition.youtube_format].map(value => labels[value]).join(" / ")} · ${$("#search-grid").childElementCount}本表示。${data.personalization_note || ""}`;
   if (!data.videos.length && data.next_cursor) $("#search-status").textContent += " このページには該当する動画がありません。続きは「もっと見る」で取得できます。";
+  if (data.videos.length < data.display_goal && Object.values(data.stop_reasons || {}).some(reason => ["fetch_limit", "deadline"].includes(reason))) {
+    $("#search-status").textContent += " 条件に合う動画を探しています。続きは「もっと見る」で取得できます。";
+  }
   $("#search-more").hidden = !data.next_cursor;
   $("#search-retry").hidden = !data.retry_cursor;
   warnings("#search-warnings", data.sources);
@@ -183,6 +157,7 @@ async function loadHistory() {
 async function loadSettings() {
   const data = await request("/api/settings");
   state.settings = data.settings;
+  $("#default-video-action").value = state.settings.default_video_action || "internal";
   for (const input of $("#settings-form").querySelectorAll('input[type="checkbox"]')) {
     input.checked = Boolean(state.settings[input.name]);
   }
@@ -202,7 +177,8 @@ async function route() {
   const view = state.settings.onboarding_complete && ["home", "search", "liked", "saved", "history", "settings"].includes(requested)
     ? requested : "settings";
   for (const controller of controllers.values()) controller.abort();
-  if (cards.player.dialog.open) cards.player.dialog.close();
+  for (const feed of homeFeeds) feed.cancel();
+  if (!cards.player.pipWindow && cards.player.dialog.open) cards.player.dialog.close();
   state.view = view;
   for (const section of document.querySelectorAll(".view")) section.hidden = true;
   $("#view-" + (["liked", "saved"].includes(view) ? "library" : view)).hidden = false;
@@ -218,8 +194,10 @@ async function route() {
 
 function bind() {
   window.addEventListener("hashchange", () => void safely(route));
-  $("#home-refresh").addEventListener("click", event => void safely(() => loadHome({ manual: true }), event.currentTarget));
-  $("#home-more").addEventListener("click", event => void safely(() => loadHome({ page: state.home.next_page }), event.currentTarget));
+  for (const feed of homeFeeds) {
+    feed.node("refresh").addEventListener("click", event => void safely(() => feed.load({ manual: true }), event.currentTarget));
+    feed.node("more").addEventListener("click", event => void safely(() => feed.load({ more: true }), event.currentTarget));
+  }
   for (const id of ["#home-target", "#home-genre"]) $(id).addEventListener("change", () => void safely(() => loadHome()));
   $("#search-form").addEventListener("submit", event => {
     event.preventDefault();
@@ -242,7 +220,7 @@ function bind() {
     await request("/api/history", { method: "DELETE" });
     state.home = null;
     state.search = null;
-    $("#home-grid").replaceChildren();
+    for (const feed of homeFeeds) feed.clear();
     $("#search-grid").replaceChildren();
     $("#search-more").hidden = true;
     $("#search-retry").hidden = true;
@@ -266,7 +244,7 @@ function bind() {
   $("#settings-form").addEventListener("submit", event => {
     event.preventDefault();
     void safely(async () => {
-      const values = { onboarding_complete: true };
+      const values = { onboarding_complete: true, default_video_action: $("#default-video-action").value };
       for (const input of event.target.querySelectorAll('input[type="checkbox"]')) values[input.name] = input.checked;
       const data = await send("/api/settings", values, "PATCH");
       state.settings = data.settings;
@@ -296,6 +274,7 @@ function bind() {
     await send("/api/app/quit", {});
     state.initialized = false;
     cards.player.stop();
+    for (const feed of homeFeeds) feed.cancel();
     for (const controller of controllers.values()) controller.abort();
     $("#navigation").hidden = true;
     for (const section of document.querySelectorAll(".view")) section.hidden = true;

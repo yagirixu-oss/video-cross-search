@@ -48,7 +48,7 @@ jobs:
         working-directory: backend
         run: python -m pytest tests -q
       - name: Frontend regression tests
-        run: node --test frontend/tests/playback.test.js frontend/tests/home-focus.test.js
+        run: node --test frontend/tests/playback.test.js frontend/tests/home-focus.test.js frontend/tests/player-frame.test.js
       - name: Build application
         run: python -m PyInstaller --noconfirm packaging/desktop.spec
       - name: Packaged startup and restart

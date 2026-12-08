@@ -30,6 +30,7 @@ class SettingsChange(BaseModel):
     record_playback: StrictBool | None = None
     recommendations: StrictBool | None = None
     personalized_search: StrictBool | None = None
+    default_video_action: Literal["internal", "external"] | None = None
 
 
 class KeyChange(BaseModel):
@@ -54,6 +55,7 @@ class HomeRefresh(BaseModel):
     target: SearchTarget = "all"
     genre: Genre = "all"
     mode: Literal["auto", "manual"] = "auto"
+    feed: Literal["auto", "popular", "personalized"] = "auto"
 
 
 async def limited_body(request, limit):
@@ -120,12 +122,12 @@ def install_desktop(application, runtime):
     def change_settings(payload: SettingsChange, request: Request):
         values = payload.model_dump(exclude_unset=True)
         if any(value is None for value in values.values()):
-            raise HTTPException(422, "設定にはオンかオフを指定してください。")
+            raise HTTPException(422, "設定の値を指定してください。")
         previous = runtime.database.settings()
         result = runtime.database.update_settings(values)
         if previous["record_playback"] != result["record_playback"]:
             runtime.recording_generation += 1
-        if not result["personalized_search"]:
+        if previous["personalized_search"] and not result["personalized_search"]:
             request.app.state.personal_search.forget(runtime.profile_id)
         return {"settings": result, "generation": runtime.database.generation()[0]}
 
@@ -211,8 +213,9 @@ def install_desktop(application, runtime):
         return runtime.library.list(kind, page)
 
     @router.get("/api/home")
-    def home(target: SearchTarget = "all", genre: Genre = "all", page: str | None = None):
-        return runtime.home.get(target, genre, page)
+    def home(target: SearchTarget = "all", genre: Genre = "all", page: str | None = None,
+             feed: Literal["auto", "popular", "personalized"] = "auto"):
+        return runtime.home.get(target, genre, page, feed)
 
     @router.post("/api/home/refresh")
     async def refresh_home(payload: HomeRefresh, request: Request):

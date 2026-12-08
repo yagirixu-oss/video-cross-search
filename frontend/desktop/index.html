@@ -24,17 +24,28 @@
     <p id="message" class="message" role="status" aria-live="polite">起動を確認しています…</p>
     <section id="view-home" class="view" hidden aria-labelledby="home-title">
       <p class="eyebrow">TWO PLATFORMS, ONE VIEW</p>
-      <h1 id="home-title">最近30日の人気動画</h1>
+      <h1 id="home-title">ホーム</h1>
       <p id="home-description" class="description">YouTubeとニコニコ動画を、同じ画面で。</p>
       <div class="toolbar">
         <label>対象サイト<select id="home-target"><option value="all">両方</option><option value="youtube">YouTube</option><option value="niconico">ニコニコ</option></select></label>
         <label>ジャンル<select id="home-genre"><option value="all">すべて</option><option value="music">音楽</option><option value="game">ゲーム</option></select></label>
-        <button id="home-refresh" type="button">おすすめを更新</button>
       </div>
+      <section class="home-feed" aria-labelledby="popular-title">
+      <div class="feed-heading"><h2 id="popular-title">最近30日の人気動画</h2><button id="home-refresh" type="button">人気動画を更新</button></div>
+      <p class="description">最近30日に公開された動画を、各サイトの再生数順で取得しています。</p>
       <p id="home-status" class="notice" role="status"></p>
       <div id="home-warnings" class="warnings" hidden></div>
       <div id="home-grid" class="video-grid"></div>
       <div class="pagination"><button id="home-more" type="button" hidden>さらに表示</button></div>
+      </section>
+      <section class="home-feed" aria-labelledby="recommendation-title">
+        <div class="feed-heading"><h2 id="recommendation-title">あなたへのおすすめ</h2><button id="recommendation-refresh" type="button">おすすめを更新</button></div>
+        <p class="description">履歴・いいね・保存の好みから選んだ動画です。</p>
+        <p id="recommendation-status" class="notice" role="status"></p>
+        <div id="recommendation-warnings" class="warnings" hidden></div>
+        <div id="recommendation-grid" class="video-grid"></div>
+        <div class="pagination"><button id="recommendation-more" type="button" hidden>さらに表示</button></div>
+      </section>
     </section>
     <section id="view-search" class="view" hidden aria-labelledby="search-title">
       <h1 id="search-title">動画を検索</h1>
@@ -89,6 +100,9 @@
         <p class="notice"><a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Google Cloudの認証情報を開く ↗</a>。YouTube Data API v3を有効にしたプロジェクトのキーを使います。キーはOSの資格情報ストアに保存し、画面には再表示しません。後で設定する場合は、先にニコニコを利用できます。</p>
       </div>
       <form id="settings-form" class="panel">
+        <h2>動画カードの操作</h2>
+        <label for="default-video-action">動画をクリックしたとき</label>
+        <select id="default-video-action" name="default_video_action"><option value="internal">アプリ内で再生する</option><option value="external">元サイトで開く</option></select>
         <h2>履歴と好みの反映</h2>
         <p>履歴・いいね・保存はこのPCに保存します。ホームのおすすめをオンにすると、3つの情報から話題を選び、その話題を検索語として各サイトのAPIへ送ります。履歴ファイル全体は送信しません。</p>
         <label class="check-label"><input name="record_open" type="checkbox"> 元サイトを開いた履歴を記録する</label>
@@ -109,7 +123,7 @@
     </section>
   </main>
   <dialog id="desktop-player" aria-labelledby="desktop-player-title">
-    <div class="toolbar"><h2 id="desktop-player-title"></h2><button id="player-close" type="button">閉じる</button></div>
+    <div class="toolbar"><h2 id="desktop-player-title"></h2><button id="player-pip" type="button">小窓で見る</button><button id="player-close" type="button">閉じる</button></div>
     <div id="desktop-player-host"></div><p id="desktop-player-message" role="status"></p>
     <a id="player-original" target="_blank" rel="noopener noreferrer">元サイトで開く ↗</a>
   </dialog>

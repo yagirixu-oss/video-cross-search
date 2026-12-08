@@ -44,12 +44,20 @@ def check(executable):
                     assert "asset_version" in session.json()
                     assert client.get("/").status_code == 200
                     assert client.get("/ui/desktop/main.js").status_code == 200
+                    player_origin = "http://localhost:" + str(state["port"])
+                    assert client.get(player_origin + "/ui/desktop/player-frame.html").status_code == 200
+                    assert client.get(player_origin + "/ui/desktop/player-frame.js").status_code == 200
+                    assert client.get(player_origin + "/api/settings").status_code == 403
                     settings = client.get("/api/settings").json()
                     if restart:
                         assert settings["settings"]["onboarding_complete"]
+                        assert settings["settings"]["default_video_action"] == "external"
                     else:
                         assert not settings["settings"]["onboarding_complete"]
-                        client.patch("/api/settings", headers=headers, json={"onboarding_complete": True}).raise_for_status()
+                        assert settings["settings"]["default_video_action"] == "internal"
+                        client.patch("/api/settings", headers=headers, json={
+                            "onboarding_complete": True, "default_video_action": "external"
+                        }).raise_for_status()
                     duplicate = subprocess.run(arguments, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
                     assert duplicate.returncode == 0
                     assert json.loads((directory / "instance.json").read_text())["port"] == state["port"]

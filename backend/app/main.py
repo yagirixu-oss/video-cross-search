@@ -18,6 +18,7 @@ from .pagination import CursorError
 from .filters import SearchPeriod
 from .history import HistoryStore, owner_from
 from .history_api import history_router
+from .search_pages import SearchPageService
 from .personalization import PersonalSearch
 from .youtube_format import YouTubeFormat
 from .genres import Genre
@@ -70,7 +71,8 @@ def create_app(data_path: Path | None = None, *, search_transport: httpx.AsyncBa
             application.state.search_service = SearchService(client, youtube_key)
             application.state.history = desktop_runtime.history if desktop_runtime else HistoryStore(
                 history_path or Path(os.getenv("HISTORY_DB_PATH", str(BACKEND_DIR / "data" / "private" / "history.sqlite3"))))
-            application.state.personal_search = PersonalSearch(application.state.search_service, application.state.history)
+            search_pages = SearchPageService if desktop_runtime else PersonalSearch
+            application.state.personal_search = search_pages(application.state.search_service, application.state.history)
             if desktop_runtime:
                 desktop_runtime.connect_search(application.state.search_service)
             yield
@@ -132,7 +134,10 @@ def create_app(data_path: Path | None = None, *, search_transport: httpx.AsyncBa
         if not query or any(ord(char) < 32 or ord(char) == 127 for char in query):
             raise HTTPException(status_code=422, detail="検索キーワードを1〜100文字で入力してください。")
         try:
-            if personalized:
+            if desktop_runtime:
+                result = await request.app.state.personal_search.run(
+                    owner_from(request), query, cursor, target, sort, period, youtube_format, genre, personalized=personalized)
+            elif personalized:
                 result = await request.app.state.personal_search.run(
                     owner_from(request), query, cursor, target, sort, period, youtube_format, genre)
             else:
@@ -148,7 +153,7 @@ def create_app(data_path: Path | None = None, *, search_transport: httpx.AsyncBa
             result = result.model_copy(deep=True)
             result.videos = desktop_runtime.library.decorate(result.videos)
         # 今回要求したサイトがすべて失敗した場合は502。対象外のサイトで成功を偽装しない。
-        if not any(source.requested and source.status == "ok" for source in result.sources.values()):
+        if not result.videos and not any(source.requested and source.status == "ok" for source in result.sources.values()):
             response.status_code = 502
         response.headers["Cache-Control"] = "no-store"
         return result

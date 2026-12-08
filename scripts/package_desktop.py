@@ -21,6 +21,10 @@ def main():
     shutil.copytree(source, output / source.name, symlinks=True, dirs_exist_ok=True)
     shutil.copyfile(ROOT / "docs/DESKTOP-GUIDE.md", output / "はじめに.md")
     shutil.copyfile(ROOT / "docs/DESKTOP-VALIDATION.md", output / "DESKTOP-VALIDATION.md")
+    verification = output / "design/improvements-2026-12-08"
+    verification.mkdir(parents=True, exist_ok=True)
+    for name in ("VERIFICATION.md", "PIP-ADJUSTMENT.md"):
+        shutil.copyfile(ROOT / "docs/design/improvements-2026-12-08" / name, verification / name)
     zip_path = ROOT / "dist" / (name + ".zip")
     if system == "macos":
         subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(output), str(zip_path)], check=True)

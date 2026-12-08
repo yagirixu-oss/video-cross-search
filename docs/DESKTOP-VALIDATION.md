@@ -69,11 +69,23 @@ iframe単位の指定は既存のHTML標準機能であり、独自の動画取�
 - スキーマ2から3への移行で履歴・設定・好みを保持し、移行直後の履歴削除も成功。移行バックアップの接続を明示的に閉じ、Windowsでファイルロックが残る問題も修正した。
 - 修正後のWindows実行ファイルを再生成し、専用一時データで起動・セッション保護・画面配信・二重起動抑止・設定の再起動後保持・明示終了が成功した。
 
+## ホーム・PiP・カード・検索件数の改善（2026年12月8日）
+
+- バックエンド198件、JavaScript23件が成功。過去の一覧巻戻り・検索対象・並び順・ページ送り・履歴記録の回帰確認を含む。
+- Windows Chromeで人気・おすすめ各12本→各24本、いいね同期、外部リンク後の一覧保持を確認した。
+- 実YouTubeの10秒記録後も24本が残る。小窓で再生しながら検索・追加表示でき、復帰時の位置と一度だけの履歴記録を保持した。
+- ニコニコの参照元設定は、この版で承認済みのlocalhost専用ページへ変更した。以前のno-referrer修正は上記の経緯として残す。28秒→小窓、別アプリの手前で再生、1分34秒→通常へ復帰を確認した。
+- API・認証のlocalhost別名アクセスは拒否。公式スクリプトへ渡るURLから初期値フラグメントを除去する。
+- Windows配布物を再生成し、専用の一時データで起動・認証・専用プレーヤーHTML/JS配信・API別名拒否・二重起動・設定保持・正常終了が成功した。
+- この変更を含む3環境のGitHub Actions結果は、該当コミットのDesktop packagesを参照する。上段のff89e31の結果は以前の版の記録。
+- 詳細な条件・結果・未確認項目は[4改善の検証記録](design/improvements-2026-12-08/VERIFICATION.md)を参照。
+
 ## 未完了・実機確認が必要なこと
 
 - Mac Intel/AppleシリコンのCIでのビルド・プロセス起動は成功。ダウンロード後の初回起動許可、Keychain、Safari・Chromeの実操作は、Macがないため未実施。
 - ニコニコの既知の2本の再生エラーは上記の修正で解消。Macやほかのブラウザーでの実操作、個別の埋め込み不可動画は引き続き確認対象。
-- YouTube実キーでの配布版の接続・埋め込み再生・10秒記録の通し確認。模擬APIと時間計算の合格とは区別する。
+- YouTube実キーでの配布版の接続・検索から再生・10秒記録までの通し確認。今回、実動画の埋め込みと10秒記録は確認したが、検索・動画メタデータは模擬API。
+- EdgeのPiP実操作。今回のブラウザー検証はChromeで実施した。
 - WindowsのクリーンPCでの初回ダウンロード警告・既定ブラウザーの自動表示、異なるOSユーザーとの実機分離。
 - 3人による推薦内容の評価、手順書だけでの初回操作。テストデータで順位が変わることと、本人に有用であることは別。
 - 個人キー方式とAPIデータ保持・加工の提供元条件への適合。[成立条件の調査](design/FEASIBILITY.md)に未解決事項を残している。
@@ -86,7 +98,7 @@ iframe単位の指定は既存のHTML標準機能であり、独自の動画取�
 cd backend
 python -m pytest tests -q
 cd ..
-node --test frontend/tests/playback.test.js frontend/tests/home-focus.test.js
+node --test frontend/tests/playback.test.js frontend/tests/home-focus.test.js frontend/tests/player-frame.test.js
 python -m PyInstaller --noconfirm packaging/desktop.spec
 python scripts/smoke_desktop.py dist/VideoCrossSearch/VideoCrossSearch.exe
 python scripts/package_desktop.py

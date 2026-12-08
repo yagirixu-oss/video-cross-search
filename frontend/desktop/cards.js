@@ -11,6 +11,27 @@ function element(tag, text, className) {
   return node;
 }
 
+const iconPaths = {
+  liked: "M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z",
+  saved: "M6 3h12v18l-6-4-6 4Z",
+  more: "M5 11v2m7-2v2m7-2v2"
+};
+
+function iconButton(icon, label) {
+  const button = element("button", undefined, "icon-button");
+  button.type = "button";
+  button.setAttribute("aria-label", label);
+  button.title = label;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", iconPaths[icon]);
+  svg.append(path);
+  button.append(svg, element("span", label, "icon-tooltip"));
+  return button;
+}
+
 export class Cards {
   constructor(settings, notify, onRecorded, onLibraryChange) {
     this.settings = settings;
@@ -19,14 +40,51 @@ export class Cards {
     this.onLibraryChange = onLibraryChange;
     this.opening = new Set();
     this.player = null;
+    this.videos = new Map();
+    this.menu = null;
+    document.addEventListener("pointerdown", event => {
+      if (this.menu && !this.menu.container.contains(event.target)) this.closeMenu(false);
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && this.menu) {
+        event.preventDefault();
+        this.closeMenu(true);
+      }
+    });
   }
 
-  attachLink(link, video) {
+  closeMenu(restoreFocus) {
+    if (!this.menu) return;
+    const { panel, trigger } = this.menu;
+    panel.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    this.menu = null;
+    if (restoreFocus) trigger.focus();
+  }
+
+  synchronize(video) {
+    for (const card of document.querySelectorAll(".video-card")) {
+      if (card.dataset.videoId !== video.id) continue;
+      for (const button of card.querySelectorAll("button[data-field]")) {
+        button.setAttribute("aria-pressed", String(Boolean(video[button.dataset.field])));
+      }
+      if (card.dataset.listKind && !video[card.dataset.listKind]) card.remove();
+    }
+  }
+
+  attachLink(link, video, primary = false) {
     const record = event => {
       if (event.defaultPrevented || ![0, 1].includes(event.button)) return;
       void this.recordOpen(video);
     };
-    link.addEventListener("click", event => { if (event.button === 0) record(event); });
+    link.addEventListener("click", event => {
+      if (event.button !== 0 || event.defaultPrevented) return;
+      if (primary && this.settings().default_video_action !== "external" &&
+          !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        void this.player.open(video);
+      } else record(event);
+    });
     link.addEventListener("auxclick", event => { if (event.button === 1) record(event); });
   }
 
@@ -49,13 +107,17 @@ export class Cards {
   }
 
   create(video, reason = "", listKind = "") {
+    const shared = this.videos.get(video.id);
+    if (shared) video = Object.assign(shared, video);
+    else this.videos.set(video.id, video);
     const card = element("article", undefined, "video-card");
+    card.dataset.listKind = listKind;
     card.dataset.videoId = video.id;
     const link = element("a", undefined, "card-link");
     link.href = video.video_url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    this.attachLink(link, video);
+    this.attachLink(link, video, true);
     const thumbnail = element("div", undefined, "thumbnail");
     const image = document.createElement("img");
     image.alt = "";
@@ -74,12 +136,8 @@ export class Cards {
     if (video.platform === "youtube") details.append(element("small", formats[video.youtube_format] + "（推定）"));
     if (reason) details.append(element("p", reason, "recommendation-reason"));
     const actions = element("div", undefined, "card-actions");
-    const play = element("button", "アプリ内で再生");
-    play.type = "button";
-    play.addEventListener("click", () => void this.player.open(video));
-    actions.append(play);
     for (const [field, label] of [["liked", "いいね"], ["saved", "保存"]]) {
-      const button = element("button", label);
+      const button = iconButton(field, label);
       button.type = "button";
       button.dataset.field = field;
       button.setAttribute("aria-pressed", String(video[field]));
@@ -91,14 +149,13 @@ export class Cards {
           const state = await send(`/api/library/${platform}/${encodeURIComponent(identifier)}`,
             { [field]: !video[field], expected_revision: video.library_revision }, "PUT");
           Object.assign(video, state);
-          for (const item of buttons) item.setAttribute("aria-pressed", String(video[item.dataset.field]));
+          this.synchronize(video);
           if (listKind === field && !video[field]) card.remove();
-          this.notify(label + (video[field] ? "しました。" : "を解除しました。"));
           this.onLibraryChange(video);
         } catch (error) {
           if (error.latest) {
             Object.assign(video, error.latest);
-            for (const item of buttons) item.setAttribute("aria-pressed", String(video[item.dataset.field]));
+            this.synchronize(video);
             if (listKind && !video[listKind]) card.remove();
           }
           this.notify(error.message, true);
@@ -107,20 +164,68 @@ export class Cards {
       });
       actions.append(button);
     }
-    if (video.platform === "niconico") {
-      const manual = element("button", "見たと記録");
-      manual.type = "button";
-      manual.addEventListener("click", async () => {
-        manual.disabled = true;
-        try {
-          await send("/api/history/manual", this.historyPayload(video));
-          manual.textContent = "記録済み";
-          await this.onRecorded();
-        } catch (error) { this.notify(error.message, true); }
-        finally { manual.disabled = false; }
-      });
-      actions.append(manual);
-    }
+    const menu = element("div", undefined, "card-menu-container");
+    const trigger = iconButton("more", "その他の操作");
+    trigger.setAttribute("aria-haspopup", "menu");
+    trigger.setAttribute("aria-expanded", "false");
+    const panel = element("div", undefined, "card-menu");
+    panel.hidden = true;
+    panel.setAttribute("role", "menu");
+    trigger.addEventListener("click", () => {
+      if (this.menu?.trigger === trigger) { this.closeMenu(true); return; }
+      this.closeMenu(false);
+      panel.replaceChildren();
+      let alternate;
+      if (this.settings().default_video_action === "external") {
+        alternate = element("button", "アプリ内で再生");
+        alternate.type = "button";
+        alternate.addEventListener("click", () => {
+          this.closeMenu(false);
+          void this.player.open(video);
+        });
+      } else {
+        alternate = element("a", "元サイトで開く ↗");
+        alternate.href = video.video_url;
+        alternate.target = "_blank";
+        alternate.rel = "noopener noreferrer";
+        this.attachLink(alternate, video);
+        alternate.addEventListener("click", () => this.closeMenu(false));
+      }
+      alternate.setAttribute("role", "menuitem");
+      panel.append(alternate);
+      if (video.platform === "niconico") {
+        const manual = element("button", "見たと記録");
+        manual.type = "button";
+        manual.setAttribute("role", "menuitem");
+        manual.addEventListener("click", async () => {
+          manual.disabled = true;
+          try {
+            await send("/api/history/manual", this.historyPayload(video));
+            this.closeMenu(true);
+            await this.onRecorded();
+          } catch (error) { this.notify(error.message, true); }
+          finally { manual.disabled = false; }
+        });
+        panel.append(manual);
+      }
+      panel.hidden = false;
+      trigger.setAttribute("aria-expanded", "true");
+      this.menu = { container: menu, panel, trigger };
+      alternate.focus();
+    });
+    panel.addEventListener("keydown", event => {
+      const items = [...panel.querySelectorAll('[role="menuitem"]')];
+      if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        const current = items.indexOf(document.activeElement);
+        const index = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 :
+          (current + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+        items[index].focus();
+      }
+      if (event.key === "Tab") this.closeMenu(false);
+    });
+    menu.append(trigger, panel);
+    actions.append(menu);
     card.append(link, details, actions);
     return card;
   }

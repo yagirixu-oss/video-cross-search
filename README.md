@@ -7,9 +7,12 @@ YouTubeとニコニコ動画を同じ画面で扱う授業制作です。
 起動用ファイルからブラウザーを開く版を追加しました。初回設定、OSの資格情報ストアへのAPIキー保存、
 ジャンル絞り込み、独立したいいね・保存、履歴・いいね・保存によるホームのおすすめを利用できます。
 既存の検索対象・並び順・期間・Shorts候補・ページ送り・履歴補正は引き継いでいます。
+人気とおすすめの2段ホーム、Chrome・Edge向け小窓再生、カードの開き方設定、絞り込み後の検索候補補充を追加しました。
+検索は単独サイトでも合計12本を目標にし、余った候補を「もっと見る」へ保持します。
 
 - [配布版の手順](docs/DESKTOP-GUIDE.md)
 - [検証済みの範囲と残る確認](docs/DESKTOP-VALIDATION.md)
+- [今回の4改善と回帰確認](docs/design/improvements-2026-12-08/VERIFICATION.md)
 - [承認済み要件](docs/REQUIREMENTS.md)／[外部仕様](docs/design/EXTERNAL-SPEC.md)／[内部仕様](docs/design/INTERNAL-SPEC.md)
 - [Windows・Macのビルド](https://github.com/yagirixu-oss/video-cross-search/actions/workflows/desktop.yml)
 

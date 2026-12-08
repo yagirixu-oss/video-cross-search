@@ -63,9 +63,14 @@ class LocalAccessMiddleware:
         headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
         path, method = scope["path"], scope["method"]
         error = None
-        if headers.get("host") != self.sessions.host:
+        player_paths = {"/ui/desktop/player-frame.html", "/ui/desktop/player-frame.js", "/ui/desktop/player-frame.css"}
+        local_player_host = "localhost:" + self.sessions.host.rsplit(":", 1)[1]
+        player_resource = path in player_paths and method == "GET"
+        alias_resource = player_resource and headers.get("host") == local_player_host
+        if headers.get("host") != self.sessions.host and not alias_resource:
             error = failure(403, "invalid_host", "起動したアプリのアドレスから開いてください。")
-        elif headers.get("origin") not in (None, self.sessions.origin):
+        elif headers.get("origin") not in (None, self.sessions.origin) and not (
+                alias_resource and headers.get("origin") == "http://" + local_player_host):
             error = failure(403, "invalid_origin", "別のサイトからの操作は受け付けません。")
         elif path.startswith("/api/"):
             from http.cookies import SimpleCookie
@@ -108,14 +113,17 @@ class LocalAccessMiddleware:
                     (b"cache-control", b"no-store"),
                     (b"x-content-type-options", b"nosniff"),
                     (b"referrer-policy", b"strict-origin-when-cross-origin"),
-                    (b"x-frame-options", b"DENY"),
                     (b"content-security-policy", (
                         "default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com; "
                         "style-src 'self'; img-src 'self' https: data:; connect-src 'self'; "
-                        "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://embed.nicovideo.jp; "
-                        "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+                        f"frame-src 'self' http://{local_player_host} https://www.youtube.com https://www.youtube-nocookie.com https://embed.nicovideo.jp; "
+                        "object-src 'none'; base-uri 'self'; "
+                        + (f"frame-ancestors {self.sessions.origin}; " if player_resource else "frame-ancestors 'none'; ")
+                        + "form-action 'self'"
                     ).encode()),
                 ])
+                if not player_resource:
+                    values.append((b"x-frame-options", b"DENY"))
                 message["headers"] = values
             await send(message)
         await self.app(scope, receive, guarded_send)

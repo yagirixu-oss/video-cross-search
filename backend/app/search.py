@@ -55,6 +55,8 @@ class SourceStatus(BaseModel):
 class SearchResponse(BaseModel):
     """画面へ返す検索結果。動画の形式は固定一覧と共通。"""
     query: str
+    display_goal: int = 12
+    stop_reasons: dict[str, str] = Field(default_factory=dict)
     target: SearchTarget = "all"
     sort: SearchSort = "default"
     period: SearchPeriod = "all"

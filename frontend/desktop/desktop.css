@@ -25,6 +25,18 @@ input:focus-visible, select:focus-visible, a:focus-visible { outline: 3px solid 
 .card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .card-actions button { padding: 7px 10px; font-size: 12px; }
 .card-actions button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: #203b30; }
+.feed-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
+.home-feed { margin: 32px 0 52px; }
+.card-actions .icon-button { position: relative; width: 38px; height: 38px; padding: 8px; display: inline-flex; align-items: center; justify-content: center; }
+.icon-button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.icon-button[aria-pressed="true"] svg { fill: currentColor; }
+.icon-tooltip { display: none; position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 5px 8px; border-radius: 5px; background: #101a24; color: #fff; z-index: 4; pointer-events: none; }
+.icon-button:hover .icon-tooltip, .icon-button:focus-visible .icon-tooltip { display: block; }
+.card-menu-container { position: relative; margin-left: auto; }
+.card-menu { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 5; min-width: 190px; padding: 6px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; box-shadow: 0 8px 24px #0008; }
+.card-menu a, .card-menu button { display: block; width: 100%; padding: 10px; text-align: left; font-size: 14px; text-decoration: none; }
+.card-menu a:hover, .card-menu button:hover { background: #203b30; }
+.video-card { overflow: visible; }
 .video-card .recommendation-reason { color: var(--accent); font-size: 11px; }
 .storage-path { overflow-wrap: anywhere; }
 .history-list { padding-left: 24px; }
@@ -37,4 +49,11 @@ input:focus-visible, select:focus-visible, a:focus-visible { outline: 3px solid 
 #desktop-player-host { aspect-ratio: 16 / 9; background: #000; }
 #desktop-player-host iframe { width: 100%; height: 100%; border: 0; }
 #desktop-player-message:empty { display: none; }
+.pip-body { display: flex; flex-direction: column; height: 100vh; min-width: 0; padding: 8px; box-sizing: border-box; }
+.pip-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.pip-toolbar button, .pip-toolbar a { font-size: 12px; }
+.pip-player-host { flex: 1; min-height: 200px; background: #000; }
+.pip-player-host iframe { display: block; width: 100%; height: 100%; border: 0; }
+.pip-body > p { font-size: 12px; margin: 4px 0 0; }
+.pip-body > p:empty { display: none; }
 @media (max-width: 700px) { .panel { padding: 16px; } .toolbar label { flex: 1 1 140px; } .navigation a { padding: 7px 10px; } }

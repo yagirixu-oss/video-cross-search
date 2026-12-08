@@ -40,7 +40,7 @@ def preferences(events: list[dict], query: str) -> dict:
     return {"topics": dict(topics.most_common(100)), "authors": dict(authors.most_common(100)), "count": len(seen)}
 
 
-def rerank(videos, preference: dict):
+def rerank(videos, preference: dict, ranks=None):
     """【根幹】同じ検索で取得した候補内だけを補正し、サイト間の交互表示を保つ。"""
     groups, reasons = [], {}
     topic_total = max(1, sum(preference["topics"].values()))
@@ -53,7 +53,8 @@ def rerank(videos, preference: dict):
             topic = min(1, sum(preference["topics"].get(word, 0) for word in terms(video.title)) / topic_total * 4)
             # 元の関連順を基本に、本人の履歴との一致を小さく加点する。
             # 再生数や高評価数を独自の「人気点」に変換する処理ではない。
-            score = 1 / (index + 4) + 0.20 * author + 0.12 * topic
+            native_rank = ranks.get(video.id, index) if ranks is not None else index
+            score = 1 / (native_rank + 4) + 0.20 * author + 0.12 * topic
             scored.append((score, index, video))
             if author:
                 reasons[video.id] = "アプリの履歴補正：履歴にある投稿者"

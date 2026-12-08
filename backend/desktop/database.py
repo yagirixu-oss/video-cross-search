@@ -7,13 +7,14 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DEFAULT_SETTINGS = {
     "onboarding_complete": False,
     "record_open": True,
     "record_playback": False,
     "recommendations": False,
     "personalized_search": False,
+    "default_video_action": "internal",
 }
 
 SCHEMA = (
@@ -110,7 +111,12 @@ class Database:
             if version == 2:
                 connection.execute("ALTER TABLE local_profile ADD COLUMN home_reset_generation INTEGER NOT NULL DEFAULT 0")
                 connection.execute("INSERT INTO schema_migrations VALUES (?,?)", (3, utc_now()))
-                connection.execute("PRAGMA user_version=3")
+                version = 3
+            if version == 3:
+                connection.execute("INSERT OR IGNORE INTO settings VALUES (?,?,?)",
+                                   ("default_video_action", json.dumps("internal"), utc_now()))
+                connection.execute("INSERT INTO schema_migrations VALUES (?,?)", (4, utc_now()))
+                connection.execute("PRAGMA user_version=4")
                 return
             # 初期版は空のDBだけを作る。旧DBを誤って上書きしない。
             tables = connection.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
@@ -157,7 +163,11 @@ class Database:
                     for row in connection.execute("SELECT name,value FROM settings")}
 
     def update_settings(self, values):
-        if any(key not in DEFAULT_SETTINGS or type(value) is not bool for key, value in values.items()):
+        def valid(key, value):
+            if key == "default_video_action":
+                return isinstance(value, str) and value in {"internal", "external"}
+            return key in DEFAULT_SETTINGS and type(value) is bool
+        if any(not valid(key, value) for key, value in values.items()):
             raise ValueError("設定名または値が不正です。")
         with self.connect(write=True) as connection:
             changed = False
@@ -168,7 +178,7 @@ class Database:
                     continue
                 connection.execute("UPDATE settings SET value=?,updated_at=? WHERE name=?",
                                    (json.dumps(value), utc_now(), key))
-                changed = True
+                changed |= key != "default_video_action"
                 recommendation_changed |= key == "recommendations"
             if changed:
                 self.invalidate(connection, purge=recommendation_changed)
