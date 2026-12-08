@@ -1,5 +1,6 @@
 """期限、更新、キャンセル等、通常の成功操作だけでは検出できない境界を検証。"""
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 import sqlite3
 
@@ -117,3 +118,21 @@ def test_preference_change_during_home_fetch_discards_old_result(tmp_path):
             assert runtime.home.get("youtube")["batch_id"] is None
 
     asyncio.run(scenario())
+
+
+def test_home_snapshot_cannot_extend_original_metadata_expiry(tmp_path):
+    runtime = runtime_at(tmp_path, Vault("test-valid-key"))
+    _, transport = upstream_log()
+    with TestClient(create_app(desktop_runtime=runtime, search_transport=transport), base_url=ORIGIN) as client:
+        headers = sign_in(client, runtime)
+        original = client.post("/api/home/refresh", headers=headers, json={"target": "youtube"}).json()
+        assert original["items"]
+        with runtime.database.connect(write=True) as connection:
+            raw = connection.execute("SELECT payload FROM recommendation_batches").fetchone()[0]
+            payload = json.loads(raw)
+            payload["videos"][0]["metadata_fetched_at"] = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
+            connection.execute("UPDATE recommendation_batches SET payload=?", (json.dumps(payload),))
+        current = client.get("/api/home?target=youtube").json()
+        assert current["items"] == [] and current["refresh_due"]
+        expired = client.get("/api/home", params={"target": "youtube", "page": original["next_page"]})
+        assert expired.status_code == 410

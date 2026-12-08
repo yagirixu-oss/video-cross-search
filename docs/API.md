@@ -1,5 +1,7 @@
 # 動画一覧・検索API v0.9
 
+以下は従来のuvicorn起動版の契約です。アプリ配布版のセッション・設定・ホーム・保存APIは [配布版API](DESKTOP-API.md) を参照してください。
+
 ## v0.9：カードクリックの記録
 
 `POST /api/history/open` に `X-History-Token` を付け、次のJSONを送ります。

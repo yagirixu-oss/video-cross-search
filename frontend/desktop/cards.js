@@ -34,8 +34,9 @@ export class Cards {
     if (!this.settings().record_open || this.opening.has(video.id)) return;
     this.opening.add(video.id);
     try {
-      await send("/api/history/open", this.historyPayload(video));
-      this.notify("元サイトを開いた履歴を記録しました。再生は未確認です。");
+      const result = await send("/api/history/open", this.historyPayload(video), "POST", { keepalive: true });
+      this.notify(result.added ? "元サイトを開いた履歴を記録しました。再生は未確認です。"
+        : "同じ動画を60秒以内に開いた履歴は1件にまとめています。再生は未確認です。");
       await this.onRecorded();
     } catch (error) {
       this.notify("履歴を保存できませんでした。" + error.message, true);
@@ -46,7 +47,7 @@ export class Cards {
 
   historyPayload(video) {
     return { video_id: video.id, title: video.title.slice(0, 500),
-      author_id: video.author_id || "", author_name: video.author_name || "" };
+      author_id: (video.author_id || "").slice(0, 200), author_name: (video.author_name || "").slice(0, 200) };
   }
 
   create(video, reason = "", listKind = "") {

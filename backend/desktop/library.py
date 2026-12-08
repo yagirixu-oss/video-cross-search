@@ -47,20 +47,25 @@ class LibraryRepository:
         self.retry_at = {}
 
     def store(self, videos):
+        self.database.prune_backup()
         now = datetime.now(timezone.utc)
         with self.database.connect(write=True) as connection:
             for video in videos:
                 fetched = video.metadata_fetched_at or now
                 expiry = (fetched + timedelta(days=30)).isoformat()
-                payload = video.model_copy(update={"liked": False, "saved": False, "library_revision": 0})
+                payload = video.model_copy(update={"liked": False, "saved": False, "library_revision": 0,
+                                                   "metadata_fetched_at": fetched})
                 connection.execute("""INSERT INTO video_metadata VALUES (?,?,?,?,?,?)
                     ON CONFLICT(video_id) DO UPDATE SET payload=excluded.payload,
                     provenance=excluded.provenance,fetched_at=excluded.fetched_at,
                     expires_at=excluded.expires_at,availability=excluded.availability""",
                     (video.id, payload.model_dump_json(), "api", fetched.isoformat(), expiry, "available"))
             # 期限の情報だけ残し、古い画面からクリックしてもタイトルの期限を延長しない。
-            connection.execute("UPDATE video_metadata SET payload='{}',availability='expired' WHERE expires_at<=?",
-                               (now.isoformat(),))
+            expired = connection.execute("""UPDATE video_metadata SET payload='{}',availability='expired'
+                WHERE expires_at<=? AND availability!='expired'""", (now.isoformat(),)).rowcount
+            if expired:
+                self.database.invalidate(connection, purge=True)
+                self.database.path.with_name("migration-backup.sqlite3").unlink(missing_ok=True)
 
     async def refresh_missing(self, identifiers, search):
         """通信中にDBをロックせず、連打で同じ失敗を照会し続けない。"""
@@ -162,6 +167,7 @@ class LibraryRepository:
         return {"items": self.decorate(videos), "next_page": next_page, "unavailable_metadata": expired}
 
     def signals(self):
+        self.store([])
         with self.database.connect() as connection:
             rows = connection.execute("""SELECT l.*,m.payload FROM library_items l
                 JOIN video_metadata m ON m.video_id=l.video_id WHERE m.expires_at>?""", (utc_now(),)).fetchall()

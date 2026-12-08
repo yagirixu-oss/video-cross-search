@@ -2,6 +2,7 @@
 import json
 import secrets
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -119,6 +120,22 @@ class Database:
                                    [(key, json.dumps(value), now) for key, value in DEFAULT_SETTINGS.items()])
             connection.execute("INSERT INTO schema_migrations VALUES (?, ?)", (SCHEMA_VERSION, now))
             connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+    def prune_backup(self):
+        """復旧コピーにも期限を適用し、期限切れのAPI情報を保持しない。"""
+        path = self.path.with_name("migration-backup.sqlite3")
+        if not path.exists():
+            return
+        expired = path.stat().st_mtime <= time.time() - 30 * 86400
+        connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            connection.execute("PRAGMA trusted_schema=OFF")
+            oldest = connection.execute("SELECT MIN(expires_at) FROM video_metadata").fetchone()[0]
+            expired = expired or bool(oldest and oldest <= utc_now())
+        finally:
+            connection.close()
+        if expired:
+            path.unlink()
 
     def profile_id(self, connection=None):
         if connection is None:

@@ -159,12 +159,22 @@ class RecommendationService:
     def get(self, target="all", genre="all", page=None):
         preference = self.profile()
         mode = "personalized" if preference["count"] and preference["seeds"] else "popular"
+        notice = "好みから検索する話題を選べなかったため、人気動画を表示します。" if preference["count"] and not preference["seeds"] else ""
         key = self.condition(target, genre, mode)
         generation = self.runtime.database.generation()[0]
         offset = 0
         with self.runtime.database.connect() as connection:
             row = connection.execute("SELECT * FROM recommendation_batches WHERE condition_hash=? AND expires_at>? ORDER BY fetched_at DESC LIMIT 1",
                                      (key, utc_now())).fetchone()
+        if row:
+            # 古い検索候補をホームへコピーしても、情報自体の30日期限は延長しない。
+            expiry = datetime.now(timezone.utc) - timedelta(days=30)
+            copied = json.loads(row["payload"])["videos"]
+            if any(value.get("metadata_fetched_at") and datetime.fromisoformat(value["metadata_fetched_at"].replace("Z", "+00:00")) <= expiry
+                   for value in copied):
+                with self.runtime.database.connect(write=True) as connection:
+                    connection.execute("DELETE FROM recommendation_batches WHERE batch_id=?", (row["batch_id"],))
+                row = None
         if page:
             token = self.pages.decode(page)
             if token.get("generation") != generation:
@@ -175,7 +185,7 @@ class RecommendationService:
         if not row:
             return {"mode": mode, "items": [], "sources": {}, "next_page": None,
                     "generation": generation, "refresh_due": True, "fetched_at": None, "ranked_at": None,
-                    "batch_id": None, "reasons": {}, "recommendation_requests": self.runtime.quota.used()}
+                    "batch_id": None, "reasons": {}, "notice": notice, "recommendation_requests": self.runtime.quota.used()}
         data = json.loads(row["payload"])
         videos = [Video.model_validate(value) for value in data["videos"]]
         ranked_at = row["ranked_at"]
@@ -203,7 +213,7 @@ class RecommendationService:
                 "next_page": next_page, "generation": generation, "batch_id": row["batch_id"],
                 "refresh_due": age >= REFRESH_SECONDS, "fetched_at": row["fetched_at"], "ranked_at": ranked_at,
                 "reasons": {video.id: reasons[video.id] for video in selected if video.id in reasons},
-                "recommendation_requests": self.runtime.quota.used()}
+                "notice": notice, "recommendation_requests": self.runtime.quota.used()}
 
     async def refresh(self, target="all", genre="all", mode="auto"):
         requested_at = datetime.now(timezone.utc)

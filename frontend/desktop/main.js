@@ -67,6 +67,7 @@ function showHome(data, append = false) {
   const fetched = data.fetched_at ? "候補の取得：" + new Date(data.fetched_at).toLocaleString("ja-JP") : "候補をまだ取得していません。";
   const count = $("#home-grid").childElementCount;
   $("#home-status").textContent = `${count}本表示 · ${fetched} ${data.notice || ""}`;
+  if (count && !data.next_page) $("#home-status").textContent += " 取得済みの候補はここまでです。";
   $("#home-more").hidden = !data.next_page;
   warnings("#home-warnings", data.sources);
   if (data.retry_after_seconds) {
@@ -136,6 +137,7 @@ async function executeSearch(cursor = null) {
     default: "標準", newest: "新しい順", views: "再生数順", week: "7日", month: "30日", year: "365日",
     regular: "通常動画候補", shorts: "ショート候補", unknown: "未判定" };
   $("#search-status").textContent = `「${condition.q}」 · ${[condition.target, condition.genre, condition.sort, condition.period, condition.youtube_format].map(value => labels[value]).join(" / ")} · ${$("#search-grid").childElementCount}本表示。${data.personalization_note || ""}`;
+  if (!data.videos.length && data.next_cursor) $("#search-status").textContent += " このページには該当する動画がありません。続きは「もっと見る」で取得できます。";
   $("#search-more").hidden = !data.next_cursor;
   $("#search-retry").hidden = !data.retry_cursor;
   warnings("#search-warnings", data.sources);

@@ -18,6 +18,7 @@ class DesktopRuntime:
         self.paths = paths
         self.database = Database(paths.database)
         self.database.initialize()
+        self.database.prune_backup()
         self.profile_id = self.database.profile_id()
         self.history = DesktopHistory(self.database, paths.backup)
         self.library = LibraryRepository(self.database)

@@ -5,6 +5,7 @@ import time
 from collections import OrderedDict
 
 from starlette.responses import JSONResponse
+from .eventlog import record
 
 
 class Sessions:
@@ -95,10 +96,13 @@ class LocalAccessMiddleware:
                 scope.setdefault("state", {})["desktop_owner"] = self.sessions.profile_id
                 scope["state"]["csrf_token"] = csrf
         if error is not None:
+            record("api", "request_rejected", secrets.token_hex(8))
             return await error(scope, receive, send)
 
         async def guarded_send(message):
             if message["type"] == "http.response.start":
+                if message["status"] >= 400 and path.startswith("/api/"):
+                    record("api", "http_" + str(message["status"]), secrets.token_hex(8))
                 values = list(message.get("headers", []))
                 values.extend([
                     (b"cache-control", b"no-store"),
