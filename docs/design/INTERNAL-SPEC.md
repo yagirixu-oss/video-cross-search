@@ -107,7 +107,9 @@ localhostのHTTP利用でSecure属性に依存せず、ループバック限定�
 
 APIキー、起動トークン、Cookie、検索語、履歴本文を通常ログに含めない。外部APIのキー付きURLをそのまま出力しない。
 ログは日付・処理種別・伏せたエラーコード・リクエストIDを中心にし、最大5ファイル各1MiB・14日を上限案とする。
-埋め込みの参照元要件に配慮し、Referrer-Policyはstrict-origin-when-cross-originを候補とする。
+埋め込みの参照元要件に配慮し、ページのReferrer-Policyはstrict-origin-when-cross-originとする。
+ニコニコのiframeだけはreferrerpolicy="no-referrer"を指定する。127.0.0.1の参照元を送ると再生開始が失敗し、送らない条件で再生できることを2026年12月8日の比較検証で確認した。
+この指定をYouTubeやページ全体へ広げない。検証条件は[配布版の検証記録](../DESKTOP-VALIDATION.md)に記載する。
 CSPは実際に使う自分の画面・画像・公式プレーヤーの接続先に絞り、配布版で実再生を確認する。
 
 ## 4. データモデル

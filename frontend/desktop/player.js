@@ -70,6 +70,9 @@ export class PlayerController {
       if (!/^(sm|so|nm)?[0-9]+$/.test(identifier)) return;
       const frame = document.createElement("iframe");
       frame.src = "https://embed.nicovideo.jp/watch/" + identifier;
+      // 127.0.0.1の参照元を送ると公式プレーヤーの再生開始が失敗するため、
+      // ニコニコのiframeに限って送信しない。YouTubeの参照元要件は保持する。
+      frame.referrerPolicy = "no-referrer";
       frame.title = video.title;
       frame.allow = "fullscreen; autoplay; encrypted-media";
       frame.allowFullscreen = true;
