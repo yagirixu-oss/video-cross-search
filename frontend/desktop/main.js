@@ -3,6 +3,7 @@ import { Cards } from "./cards.js";
 import { PlayerController } from "./player.js";
 import { HomeFeedController } from "./home-feed.js";
 import { synchronizeHomeFocus } from "./home-focus.js";
+import { UsageController } from "./usage.js";
 
 const $ = selector => document.querySelector(selector);
 const state = {
@@ -10,6 +11,7 @@ const state = {
   searchConditions: null, library: null, migration: null
 };
 const controllers = new Map();
+const usage = new UsageController(() => state.search);
 
 function notify(message, error = false) {
   $("#message").textContent = message;
@@ -17,11 +19,15 @@ function notify(message, error = false) {
 }
 
 async function safely(action, button) {
-  if (button) button.disabled = true;
+  if (button) { button.disabled = true; button.dataset.busy = "true"; }
   try { return await action(); }
   catch (error) { if (error.name !== "AbortError") notify(error.message, true); }
   finally {
-    if (button) button.disabled = Number(button.dataset.disabledUntil || 0) > Date.now();
+    if (button) {
+      delete button.dataset.busy;
+      button.disabled = Number(button.dataset.disabledUntil || 0) > Date.now() || button.dataset.usageDisabled === "true";
+    }
+    if (state.initialized) usage.render();
   }
 }
 
@@ -68,7 +74,7 @@ const homeFeeds = [
 let homeLoadSequence = 0;
 async function loadHome(options = {}) {
   const sequence = ++homeLoadSequence;
-  // 初回の共有利用枠は人気から使う。失敗しても次の段は独立して取得する。
+  // 人気とおすすめは独立した候補・ページを持つ。
   for (const feed of homeFeeds) {
     if (sequence !== homeLoadSequence || state.view !== "home") return;
     try { await feed.load(options); }
@@ -109,7 +115,9 @@ async function executeSearch(cursor = null) {
     default: "標準", newest: "新しい順", views: "再生数順", week: "7日", month: "30日", year: "365日",
     regular: "通常動画候補", shorts: "ショート候補", unknown: "未判定" };
   $("#search-status").textContent = `「${condition.q}」 · ${[condition.target, condition.genre, condition.sort, condition.period, condition.youtube_format].map(value => labels[value]).join(" / ")} · ${$("#search-grid").childElementCount}本表示。${data.personalization_note || ""}`;
-  if (!data.videos.length && data.next_cursor) $("#search-status").textContent += " このページには該当する動画がありません。続きは「もっと見る」で取得できます。";
+  const waiting = Object.values(data.sources).filter(source => source.selected)
+    .every(source => source.status === "error" && source.retry_at);
+  if (!data.videos.length && data.next_cursor && !waiting) $("#search-status").textContent += " このページには該当する動画がありません。続きは「もっと見る」で取得できます。";
   if (data.videos.length < data.display_goal && Object.values(data.stop_reasons || {}).some(reason => ["fetch_limit", "deadline"].includes(reason))) {
     $("#search-status").textContent += " 条件に合う動画を探しています。続きは「もっと見る」で取得できます。";
   }
@@ -158,6 +166,7 @@ async function loadSettings() {
   const data = await request("/api/settings");
   state.settings = data.settings;
   $("#default-video-action").value = state.settings.default_video_action || "internal";
+  $("#youtube-search-daily-limit").value = state.settings.youtube_search_daily_limit;
   for (const input of $("#settings-form").querySelectorAll('input[type="checkbox"]')) {
     input.checked = Boolean(state.settings[input.name]);
   }
@@ -244,7 +253,8 @@ function bind() {
   $("#settings-form").addEventListener("submit", event => {
     event.preventDefault();
     void safely(async () => {
-      const values = { onboarding_complete: true, default_video_action: $("#default-video-action").value };
+      const values = { onboarding_complete: true, default_video_action: $("#default-video-action").value,
+        youtube_search_daily_limit: Number($("#youtube-search-daily-limit").value) };
       for (const input of event.target.querySelectorAll('input[type="checkbox"]')) values[input.name] = input.checked;
       const data = await send("/api/settings", values, "PATCH");
       state.settings = data.settings;
@@ -273,6 +283,7 @@ function bind() {
   $("#app-quit").addEventListener("click", event => void safely(async () => {
     await send("/api/app/quit", {});
     state.initialized = false;
+    usage.stop();
     cards.player.stop();
     for (const feed of homeFeeds) feed.cancel();
     for (const controller of controllers.values()) controller.abort();
@@ -291,6 +302,7 @@ void safely(async () => {
   await historyCount();
   bind();
   state.initialized = true;
+  await usage.start();
   notify("");
   await route();
 });

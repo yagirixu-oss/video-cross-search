@@ -18,6 +18,14 @@ export class HomeFeedController {
     this.data = null;
     this.node("grid").replaceChildren();
     this.node("more").hidden = true;
+    this.displayCondition = null;
+  }
+
+  preserve(data) {
+    // 使用量・候補の自動更新では、追加済みカードと次ページを変更しない。
+    this.data = { ...this.data, sources: data.sources, refresh_due: data.refresh_due };
+    this.node("status").textContent = `${this.node("grid").childElementCount}本表示。 ${data.notice || ""}`;
+    this.warnings(`#${this.prefix}-warnings`, data.sources);
   }
 
   show(data, append) {
@@ -48,18 +56,34 @@ export class HomeFeedController {
     const page = more ? this.data?.next_page : null;
     if (more && !page) return;
     const conditions = { ...this.conditions(), feed: this.feed };
+    const condition = JSON.stringify(conditions);
+    const sameDisplay = this.displayCondition === condition && this.data;
     this.node("more").disabled = true;
     this.node("status").textContent = "動画を読み込んでいます…";
     const current = () => !controller.signal.aborted && this.active();
     try {
-      let data = await request(query("/api/home", { ...conditions, page }), { signal: controller.signal });
+      // 手動入れ替え前のGETで、24本の一覧を12本へ戻さない。
+      let data = manual && sameDisplay ? this.data :
+        await request(query("/api/home", { ...conditions, page }), { signal: controller.signal });
       if (!current()) return;
-      this.show(data, more);
+      if (!manual && (more || !sameDisplay || data.batch_id !== this.data.batch_id ||
+          data.home_reset_generation !== this.data.home_reset_generation)) {
+        this.show(data, more);
+        this.displayCondition = condition;
+      }
       if (!more && data.state === "ready" && (manual || auto && data.refresh_due)) {
         this.node("status").textContent += " 更新しています…";
         data = await send("/api/home/refresh", { ...conditions, mode: manual ? "manual" : "auto" }, "POST",
           { timeout: 35000, signal: controller.signal });
-        if (current()) this.show(data, false);
+        if (current()) {
+          if (sameDisplay && data.preserve_listing) this.preserve(data);
+          else {
+            this.show(data, false);
+            this.displayCondition = condition;
+          }
+        }
+      } else if (!more && sameDisplay) {
+        this.preserve(data);
       }
     } catch (error) {
       if (current()) {

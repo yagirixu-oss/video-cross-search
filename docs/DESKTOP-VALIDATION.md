@@ -5,13 +5,12 @@
 
 ## 現在の確認基準
 
-アプリの基準は **2253bcd（2026年12月8日）**。この文書の後半には途中段階の検証履歴も残しています。
-現在の結果は [直近の改善の検証記録](design/improvements-2026-12-08/VERIFICATION.md) と [成功したCI](https://github.com/yagirixu-oss/video-cross-search/actions/runs/48010856449) を参照してください。
+現在の機能・回帰確認は [人気動画・検索利用枠の検証記録](design/home-quota-2026-12-08/VERIFICATION.md) を参照してください。
 
-- バックエンド198件・JavaScript23件のテスト成功。
-- Windows・Mac Intel・Mac Appleシリコンのビルド、起動・再起動等の自動確認成功。
-- Windows Chromeで2段ホーム・カードの開き方・アイコン操作・実動画のPiP切替を確認。
-- Edge・Macの実機操作等は未確認。自動ビルド成功とは区別する。
+- バックエンド223件・JavaScript32件の自動確認。
+- Windows Chromeで残量、検索制限、人気の入れ替え、検索条件、追加表示保持、YouTube・ニコニコの実再生とPiPを確認。
+- 公式の日本向け人気チャートは全体・音楽・ゲームで取得成功。ニコニコの人気候補と版日時も確認。
+- Windows配布物と最新CIの結果は上記記録および [Desktop packages](https://github.com/yagirixu-oss/video-cross-search/actions/workflows/desktop.yml) で確認。Mac・Edgeの実機操作は未確認。
 
 以下は実施順の記録です。ニコニコの参照元設定等は、その後の承認済み変更が優先されます。
 
@@ -110,7 +109,7 @@ iframe単位の指定は既存のHTML標準機能であり、独自の動画取�
 cd backend
 python -m pytest tests -q
 cd ..
-node --test frontend/tests/playback.test.js frontend/tests/home-focus.test.js frontend/tests/player-frame.test.js
+node --test frontend/tests/playback.test.js frontend/tests/home-focus.test.js frontend/tests/player-frame.test.js frontend/tests/usage.test.js frontend/tests/home-feed.test.js
 python -m PyInstaller --noconfirm packaging/desktop.spec
 python scripts/smoke_desktop.py dist/VideoCrossSearch/VideoCrossSearch.exe
 python scripts/package_desktop.py

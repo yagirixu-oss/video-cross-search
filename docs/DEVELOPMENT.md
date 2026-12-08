@@ -43,7 +43,7 @@ $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = "1"
 cd backend
 ..\.venv-desktop\Scripts\python.exe -m pytest tests -q
 cd ..
-node --test frontend/tests/playback.test.js frontend/tests/home-focus.test.js frontend/tests/player-frame.test.js
+node --test frontend/tests/playback.test.js frontend/tests/home-focus.test.js frontend/tests/player-frame.test.js frontend/tests/usage.test.js frontend/tests/home-feed.test.js
 ```
 
 実際の動画・ブラウザーの確認は自動テストとは別です。[検証記録](DESKTOP-VALIDATION.md) で区別します。

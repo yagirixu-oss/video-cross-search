@@ -31,7 +31,10 @@ def test_both_home_feeds_keep_independent_pages_after_history(tmp_path):
             assert len(second["items"]) == 12 and second["batch_id"] == first["batch_id"]
             assert not {v["id"] for v in first["items"]} & {v["id"] for v in second["items"]}
             cooldown = client.post("/api/home/refresh", headers=headers, json={"feed": feed, "target": "youtube", "mode": "manual"}).json()
-            assert cooldown["retry_after_seconds"] > 0
+            if feed == "personalized":
+                assert cooldown["retry_after_seconds"] > 0
+            else:
+                assert cooldown["batch_id"] != first["batch_id"]
         assert len(calls) == count
 
 
@@ -52,6 +55,9 @@ def test_click_setting_migrates_and_never_invalidates_recording_or_home(tmp_path
     with runtime.database.connect(write=True) as connection:
         connection.execute("DELETE FROM settings WHERE name='default_video_action'")
         connection.execute("DELETE FROM schema_migrations WHERE version>=4")
+        for table in ("popular_pools", "popular_rotations", "provider_blocks"):
+            connection.execute("DROP TABLE " + table)
+        connection.execute("DELETE FROM settings WHERE name='youtube_search_daily_limit'")
         connection.execute("PRAGMA user_version=3")
     runtime.database.initialize()
     assert runtime.database.settings()["default_video_action"] == "internal"

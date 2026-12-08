@@ -7,7 +7,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DEFAULT_SETTINGS = {
     "onboarding_complete": False,
     "record_open": True,
@@ -15,7 +15,20 @@ DEFAULT_SETTINGS = {
     "recommendations": False,
     "personalized_search": False,
     "default_video_action": "internal",
+    "youtube_search_daily_limit": 100,
 }
+
+POPULAR_SCHEMA = (
+    """CREATE TABLE provider_blocks (
+        provider TEXT NOT NULL, operation TEXT NOT NULL, reason TEXT NOT NULL,
+        blocked_until TEXT NOT NULL, PRIMARY KEY(provider, operation, reason))""",
+    """CREATE TABLE popular_pools (
+        condition_key TEXT PRIMARY KEY, provider TEXT NOT NULL, genre TEXT NOT NULL,
+        method_version TEXT NOT NULL, payload TEXT NOT NULL,
+        fetched_at TEXT NOT NULL, expires_at TEXT NOT NULL)""",
+    """CREATE TABLE popular_rotations (
+        condition_key TEXT PRIMARY KEY, payload TEXT NOT NULL, revision INTEGER NOT NULL)""",
+)
 
 SCHEMA = (
     """CREATE TABLE schema_migrations (
@@ -58,7 +71,7 @@ SCHEMA = (
         day TEXT NOT NULL, provider TEXT NOT NULL, purpose TEXT NOT NULL,
         requests INTEGER NOT NULL DEFAULT 0, cooldown_until TEXT,
         PRIMARY KEY(day, provider, purpose))""",
-)
+) + POPULAR_SCHEMA
 
 
 def utc_now():
@@ -116,7 +129,16 @@ class Database:
                 connection.execute("INSERT OR IGNORE INTO settings VALUES (?,?,?)",
                                    ("default_video_action", json.dumps("internal"), utc_now()))
                 connection.execute("INSERT INTO schema_migrations VALUES (?,?)", (4, utc_now()))
-                connection.execute("PRAGMA user_version=4")
+                version = 4
+            if version == 4:
+                for statement in POPULAR_SCHEMA:
+                    connection.execute(statement)
+                connection.execute("INSERT OR IGNORE INTO settings VALUES (?,?,?)",
+                                   ("youtube_search_daily_limit", "100", utc_now()))
+                # 旧方式の人気検索だけを破棄。本人の好み・使用数は保持する。
+                connection.execute("DELETE FROM recommendation_batches WHERE mode='popular'")
+                connection.execute("INSERT INTO schema_migrations VALUES (?,?)", (5, utc_now()))
+                connection.execute("PRAGMA user_version=5")
                 return
             # 初期版は空のDBだけを作る。旧DBを誤って上書きしない。
             tables = connection.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
@@ -166,6 +188,8 @@ class Database:
         def valid(key, value):
             if key == "default_video_action":
                 return isinstance(value, str) and value in {"internal", "external"}
+            if key == "youtube_search_daily_limit":
+                return type(value) is int and 1 <= value <= 1_000_000
             return key in DEFAULT_SETTINGS and type(value) is bool
         if any(not valid(key, value) for key, value in values.items()):
             raise ValueError("設定名または値が不正です。")
@@ -178,7 +202,7 @@ class Database:
                     continue
                 connection.execute("UPDATE settings SET value=?,updated_at=? WHERE name=?",
                                    (json.dumps(value), utc_now(), key))
-                changed |= key != "default_video_action"
+                changed |= key not in {"default_video_action", "youtube_search_daily_limit"}
                 recommendation_changed |= key == "recommendations"
             if changed:
                 self.invalidate(connection, purge=recommendation_changed)

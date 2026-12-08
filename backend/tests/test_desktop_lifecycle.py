@@ -65,6 +65,9 @@ def test_schema_update_backups_previous_state_and_preserves_preferences(tmp_path
         connection.execute("ALTER TABLE local_profile DROP COLUMN home_reset_generation")
         connection.execute("DELETE FROM schema_migrations WHERE version>=2")
         connection.execute("INSERT OR IGNORE INTO schema_migrations VALUES (1,'2026-12-08T00:00:00+00:00')")
+        for table in ("popular_pools", "popular_rotations", "provider_blocks"):
+            connection.execute("DROP TABLE " + table)
+        connection.execute("DELETE FROM settings WHERE name='youtube_search_daily_limit'")
         connection.execute("PRAGMA user_version=1")
     Database(runtime.paths.database).initialize()
     assert runtime.database.settings()["recommendations"]
@@ -85,6 +88,9 @@ def test_schema_two_upgrade_preserves_records_and_separates_home_reset(tmp_path)
         connection.execute("DELETE FROM schema_migrations WHERE version>=3")
         connection.execute("DELETE FROM settings WHERE name='default_video_action'")
         connection.execute("INSERT OR IGNORE INTO schema_migrations VALUES (2,?)", (utc_now(),))
+        for table in ("popular_pools", "popular_rotations", "provider_blocks"):
+            connection.execute("DROP TABLE " + table)
+        connection.execute("DELETE FROM settings WHERE name='youtube_search_daily_limit'")
         connection.execute("PRAGMA user_version=2")
     runtime.database.initialize()
     assert runtime.database.profile_id() == profile
@@ -128,7 +134,7 @@ def test_preference_change_during_home_fetch_discards_old_result(tmp_path):
         async with httpx.AsyncClient(transport=transport) as client:
             search = SearchService(client, runtime.youtube_key)
             runtime.connect_search(search)
-            original = search._run
+            original = runtime.home.popular.pools.fetch
             started, resume = asyncio.Event(), asyncio.Event()
 
             async def delayed(*args, **kwargs):
@@ -136,7 +142,7 @@ def test_preference_change_during_home_fetch_discards_old_result(tmp_path):
                 await resume.wait()
                 return await original(*args, **kwargs)
 
-            search._run = delayed
+            runtime.home.popular.pools.fetch = delayed
             task = asyncio.create_task(runtime.home.refresh(target="youtube"))
             await started.wait()
             runtime.database.update_settings({"recommendations": True})

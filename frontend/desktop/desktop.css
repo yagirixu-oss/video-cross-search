@@ -57,3 +57,15 @@ input:focus-visible, select:focus-visible, a:focus-visible { outline: 3px solid 
 .pip-body > p { font-size: 12px; margin: 4px 0 0; }
 .pip-body > p:empty { display: none; }
 @media (max-width: 700px) { .panel { padding: 16px; } .toolbar label { flex: 1 1 140px; } .navigation a { padding: 7px 10px; } }
+
+/* 利用枠は一覧と独立して更新する。狭い画面でも詳細を読める幅に収める。 */
+.header { flex-wrap: wrap; gap: 14px; }
+.usage { position: relative; margin-left: auto; font-size: 13px; }
+.usage summary { cursor: pointer; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.usage summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.usage-details { position: absolute; top: 100%; right: 0; z-index: 10; width: min(440px, 88vw); padding: 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: 0 8px 24px #0008; }
+.usage-details p { margin-bottom: 12px; }
+.usage-details a { display: block; margin: 8px 0; }
+#youtube-search-daily-limit { display: block; width: 180px; margin: 10px 0; padding: 10px 14px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+#search-limit:empty, #search-continuation:empty { display: none; }
+@media (max-width: 700px) { .usage { margin-left: 0; } .usage-details { left: 0; right: auto; } }

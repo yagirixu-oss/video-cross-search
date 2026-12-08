@@ -38,10 +38,10 @@ def upstream_log():
             return httpx.Response(200, json={"items": items, "nextPageToken": "next"} if not params.get("pageToken") else {"items": []})
         if path.endswith("/videos"):
             return httpx.Response(200, json={"items": [{"id": identifier,
-                "snippet": {"title": "音楽の演奏", "categoryId": "10", "channelTitle": "投稿者", "channelId": "author-" + str(int(identifier)), "publishedAt": "2026-12-01T00:00:00Z"},
+                "snippet": {"title": "音楽の演奏", "liveBroadcastContent": "none", "categoryId": "10", "channelTitle": "投稿者", "channelId": "author-" + str(int(identifier)), "publishedAt": "2026-12-01T00:00:00Z"},
                 "statistics": {"viewCount": "100"}, "contentDetails": {"duration": "PT5M"},
                 "status": {"madeForKids": False, "embeddable": True}}
-                for identifier in params["id"].split(",")]})
+                for identifier in (params["id"].split(",") if "id" in params else [str(i).zfill(11) for i in range(1, 51)])]})
         if "snapshot.search.nicovideo.jp" == request.url.host:
             return httpx.Response(200, json={"meta": {"status": 200, "totalCount": 1}, "data": [{
                 "contentId": "sm9", "title": "音楽", "genre": "音楽・サウンド", "userId": 1, "viewCounter": 10,
@@ -122,19 +122,21 @@ def test_home_popular_lazy_pages_and_cache(tmp_path):
         assert data["mode"] == "popular"
         assert len(data["items"]) == 12
         searches = [req for req in requests if req.url.path.endswith("/search")]
-        assert len(searches) == 1
-        assert "q" not in searches[0].url.params
-        assert searches[0].url.params["order"] == "viewCount"
-        assert searches[0].url.params["publishedAfter"]
+        assert searches == []
+        chart = next(req for req in requests if req.url.path.endswith("/videos"))
+        assert chart.url.params["chart"] == "mostPopular"
+        assert chart.url.params["regionCode"] == "JP"
+        assert "publishedAfter" not in chart.url.params
         more = client.get("/api/home", params={"target": "youtube", "page": data["next_page"]}).json()
         assert len(more["items"]) == 12
         assert not ({v["id"] for v in data["items"]} & {v["id"] for v in more["items"]})
-        assert len([req for req in requests if req.url.path.endswith("/search")]) == 1
+        assert not [req for req in requests if req.url.path.endswith("/search")]
         cached = client.post("/api/home/refresh", headers=headers, json={"target": "youtube"}).json()
         assert cached["batch_id"] == data["batch_id"]
         manual = client.post("/api/home/refresh", headers=headers, json={"target": "youtube", "mode": "manual"}).json()
-        assert manual["retry_after_seconds"] > 0
-        assert runtime.quota.used() == 1
+        assert manual["batch_id"] != data["batch_id"]
+        assert not ({v["id"] for v in data["items"] + more["items"]} & {v["id"] for v in manual["items"]})
+        assert runtime.quota.used() == 0
 
 
 def test_home_signal_changes_reuse_candidates_and_preserve_viewed_pages(tmp_path):

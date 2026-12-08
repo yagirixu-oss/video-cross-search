@@ -6,10 +6,8 @@ import re
 import secrets
 import unicodedata
 from collections import Counter, OrderedDict
-from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
-from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 
@@ -18,65 +16,12 @@ from app.personalization import terms
 from app.search import ProviderError
 from .database import utc_now
 from .library import PageTokens
+from .popular import PopularService
 
-PURPOSE = ContextVar("video_search_purpose", default="search")
+from .quota import PURPOSE, RECOMMENDATION_LIMIT, QuotaTracker
+
 REFRESH_SECONDS = 6 * 3600
-RECOMMENDATION_LIMIT = 20
 HOME_SNAPSHOT_LIMIT = 128
-
-
-class QuotaTracker:
-    """Googleの実残量ではなく、このアプリが発行した検索要求を数える。"""
-
-    def __init__(self, database, now=lambda: datetime.now(timezone.utc)):
-        self.database = database
-        self.now = now
-
-    def day(self):
-        return self.now().astimezone(ZoneInfo("America/Los_Angeles")).date().isoformat()
-
-    def reserve(self, provider):
-        if provider != "youtube":
-            return
-        day, purpose = self.day(), PURPOSE.get()
-        with self.database.connect(write=True) as connection:
-            blocked = connection.execute("SELECT cooldown_until FROM api_usage WHERE day=? AND provider=? AND purpose='blocked_search'",
-                                         (day, provider)).fetchone()
-            if blocked and blocked[0] and blocked[0] > self.now().isoformat():
-                raise ProviderError("quota_exceeded", "YouTube検索の利用枠の回復を待ってください。")
-            row = connection.execute("SELECT requests FROM api_usage WHERE day=? AND provider=? AND purpose=?",
-                                     (day, provider, purpose)).fetchone()
-            if purpose == "home" and row and row[0] >= RECOMMENDATION_LIMIT:
-                raise ProviderError("recommendation_budget_exhausted", "今日のおすすめ用のYouTube取得上限に達しました。")
-            connection.execute("""INSERT INTO api_usage(day,provider,purpose,requests) VALUES (?,?,?,1)
-                ON CONFLICT(day,provider,purpose) DO UPDATE SET requests=requests+1""", (day, provider, purpose))
-
-    def quota_exceeded(self):
-        local = self.now().astimezone(ZoneInfo("America/Los_Angeles"))
-        end = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
-        with self.database.connect(write=True) as connection:
-            connection.execute("""INSERT INTO api_usage(day,provider,purpose,requests,cooldown_until)
-                VALUES (?,'youtube','blocked_search',0,?)
-                ON CONFLICT(day,provider,purpose) DO UPDATE SET cooldown_until=excluded.cooldown_until""",
-                               (self.day(), end.isoformat()))
-
-    def used(self):
-        with self.database.connect() as connection:
-            row = connection.execute("SELECT requests FROM api_usage WHERE day=? AND provider='youtube' AND purpose='home'",
-                                     (self.day(),)).fetchone()
-        return row[0] if row else 0
-
-    def start_refresh(self, condition=""):
-        now = self.now()
-        purpose = "home_refresh" + (":" + condition if condition else "")
-        with self.database.connect(write=True) as connection:
-            row = connection.execute("SELECT cooldown_until FROM api_usage WHERE day='all' AND provider='all' AND purpose=?", (purpose,)).fetchone()
-            if row and row[0] and row[0] > now.isoformat():
-                return max(1, int((datetime.fromisoformat(row[0]) - now).total_seconds()) + 1)
-            connection.execute("""INSERT INTO api_usage VALUES ('all','all',?,0,?)
-                ON CONFLICT(day,provider,purpose) DO UPDATE SET cooldown_until=excluded.cooldown_until""",
-                               (purpose, (now + timedelta(seconds=60)).isoformat()))
-        return 0
 
 
 def preference_profile(events, library, now=None):
@@ -148,6 +93,7 @@ class RecommendationService:
         self.pages = PageTokens()
         self.lock = asyncio.Lock()
         self.snapshots = OrderedDict()
+        self.popular = PopularService(self)
 
     def profile(self):
         if not self.runtime.database.settings()["recommendations"]:
@@ -195,6 +141,9 @@ class RecommendationService:
             raise HTTPException(409, "履歴・設定が変更されました。ホームを開き直してください。")
         videos = snapshot["videos"]
         selected = videos[offset:offset + 12]
+        if response.get("rotation_condition"):
+            self.popular.rotation.served(response["rotation_condition"], response["rotation_revision"],
+                                         [video.id for video in selected])
         next_page = self.pages.encode({"snapshot": identifier, "offset": offset + 12}) if offset + 12 < len(videos) else None
         return {**response, "items": self.runtime.library.decorate(selected), "next_page": next_page,
                 "reasons": {video.id: response["reasons"][video.id] for video in selected if video.id in response["reasons"]},
@@ -206,6 +155,8 @@ class RecommendationService:
             token = self.pages.decode(page)
             return self._snapshot_page(token.get("snapshot"), target, genre, token.get("offset"), feed)
         mode = feed if feed != "auto" else "personalized" if preference["count"] and preference["seeds"] else "popular"
+        if mode == "popular":
+            return self.popular.get(target, genre)
         notice = "好みから検索する話題を選べなかったため、人気動画を表示します。" if preference["count"] and not preference["seeds"] else ""
         key = self.condition(target, genre, mode)
         generation = self.runtime.database.generation()[0]
@@ -273,6 +224,10 @@ class RecommendationService:
         return self._snapshot_page(identifier, target, genre, 0)
 
     async def refresh(self, target="all", genre="all", mode="auto", feed="auto"):
+        preference = self.profile()
+        selected_feed = feed if feed != "auto" else "personalized" if preference["count"] and preference["seeds"] else "popular"
+        if selected_feed == "popular":
+            return await self.popular.refresh(target, genre, mode)
         requested_at = datetime.now(timezone.utc)
         async with self.lock:
             existing = self.get(target, genre, feed=feed)
@@ -314,7 +269,7 @@ class RecommendationService:
                         elif source.message:
                             messages.append(source.message)
                         unavailable = source.code == "not_configured"
-                        if source.code in {"quota_exceeded", "recommendation_budget_exhausted", "not_configured", "cooldown", "busy"}:
+                        if source.code in {"quota_exceeded", "recommendation_budget_exhausted", "not_configured", "cooldown", "busy", "local_daily_limit", "rate_limited"}:
                             break
                 except asyncio.CancelledError:
                     messages.append("取得を時間内に完了できませんでした。取得済みの候補を表示します。")

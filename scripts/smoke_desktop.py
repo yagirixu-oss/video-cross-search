@@ -44,6 +44,8 @@ def check(executable):
                     assert "asset_version" in session.json()
                     assert client.get("/").status_code == 200
                     assert client.get("/ui/desktop/main.js").status_code == 200
+                    assert client.get("/ui/desktop/usage.js").status_code == 200
+                    assert "youtube_search" in client.get("/api/usage").json()
                     player_origin = "http://localhost:" + str(state["port"])
                     assert client.get(player_origin + "/ui/desktop/player-frame.html").status_code == 200
                     assert client.get(player_origin + "/ui/desktop/player-frame.js").status_code == 200
@@ -52,11 +54,12 @@ def check(executable):
                     if restart:
                         assert settings["settings"]["onboarding_complete"]
                         assert settings["settings"]["default_video_action"] == "external"
+                        assert settings["settings"]["youtube_search_daily_limit"] == 123
                     else:
                         assert not settings["settings"]["onboarding_complete"]
                         assert settings["settings"]["default_video_action"] == "internal"
                         client.patch("/api/settings", headers=headers, json={
-                            "onboarding_complete": True, "default_video_action": "external"
+                            "onboarding_complete": True, "default_video_action": "external", "youtube_search_daily_limit": 123
                         }).raise_for_status()
                     duplicate = subprocess.run(arguments, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
                     assert duplicate.returncode == 0

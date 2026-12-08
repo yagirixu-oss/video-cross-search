@@ -169,6 +169,7 @@ class SearchPageService:
             status = sources[provider]
             status.count = amount
             status.has_more = bool(buffers[provider]) or context["positions"][provider] is not None
+            status.buffered_count = len(buffers[provider])
             reasons.setdefault(provider, "filled" if amount >= goal else "exhausted")
         videos = [video for row in zip_longest(*groups) for video in row if video is not None]
         context["seen"].update(video.id for video in videos)

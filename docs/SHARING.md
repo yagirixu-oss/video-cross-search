@@ -20,8 +20,8 @@ ArtifactsのダウンロードにはGitHubへのサインインが必要です�
 **中にある配布ZIPも展開** し、同梱の「はじめに.md」に沿って起動します。
 Windowsのexeだけを取り出さず、`_internal` を含む `VideoCrossSearch` フォルダーを一緒に保持してください。
 
-2026年12月8日に確認したアプリの基準は **2253bcd** です。
-[この版の成功したビルド](https://github.com/yagirixu-oss/video-cross-search/actions/runs/48010856449) でWindows・Mac Intel・Mac Appleシリコンの配布物を確認しました。
+2026年12月8日の「人気動画・検索利用枠」の更新を含むmainの実行を選んでください。
+配布ZIP名にはコミット識別子が入り、BUILD-INFO.jsonでも版を確認できます。最新の確認内容は [更新の検証記録](design/home-quota-2026-12-08/VERIFICATION.md) にまとめています。
 Artifactsの保管は14日間です。期限切れの場合は、その後の成功した実行から取得してください。
 実機で確認した範囲は [検証記録](DESKTOP-VALIDATION.md) を参照してください。
 

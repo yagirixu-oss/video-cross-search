@@ -3,7 +3,8 @@ import asyncio
 import html
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from collections import OrderedDict
 from itertools import zip_longest
 from typing import Literal
@@ -50,6 +51,9 @@ class SourceStatus(BaseModel):
     metadata_warning: str | None = None
     fetched_count: int = 0  # このページで種類を絞る前の件数。全検索結果の総数ではない。
     format_counts: dict[str, int] = Field(default_factory=dict)
+    retry_at: str | None = None
+    reason: str | None = None
+    buffered_count: int = 0
 
 
 class SearchResponse(BaseModel):
@@ -77,10 +81,22 @@ class SearchResponse(BaseModel):
 
 class ProviderError(Exception):
     """外部の生エラーを、APIキーを含まない公開用のエラーへ置き換える。"""
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, retry_at=None, reason=None):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.retry_at = retry_at
+        self.reason = reason
+
+
+def retry_seconds(value, now=None):
+    """Retry-Afterの秒数・HTTP日時を解釈し、不明な値では最低60秒待つ。"""
+    now = now or datetime.now(timezone.utc)
+    try:
+        seconds = int(value) if value.isdigit() else (parsedate_to_datetime(value) - now).total_seconds()
+        return max(60, seconds)
+    except (ValueError, TypeError, OverflowError):
+        return 60
 
 
 # ── 外部データの整形 ─────────────────────────────────────
@@ -181,6 +197,8 @@ class SearchService:
         self.before_fetch = None
         self.missing_key_message = "YouTube検索はまだ設定されていません。APIキーを設定してサーバーを再起動してください。"
         self.on_quota_exceeded = None
+        self.check_fetch = None
+        self.on_block = None
 
     async def search(self, query: str, cursor: str | None = None, target: SearchTarget = "all",
                      sort: SearchSort = "default", period: SearchPeriod = "all", page_size: int = PER_SITE,
@@ -255,7 +273,8 @@ class SearchService:
         except GenreLookupError as exc:
             error = ProviderError("genre_unavailable", str(exc))
         # 外部の本文や例外文字列は返さない。秘密情報を画面へ流さないため。
-        return [], SourceStatus(status="error", code=error.code, message=error.message, has_more=True), position
+        return [], SourceStatus(status="error", code=error.code, message=error.message,
+                                retry_at=error.retry_at, reason=error.reason, has_more=True), position
 
     async def _search_locked(self, platform: Platform, query: str, position, sort: SearchSort = "default", after=None, before=None, page_size=PER_SITE, genre="all"):
         """同じサイトへの接続を直列化し、重複検索・混雑時の連続アクセスを防ぐ。"""
@@ -267,6 +286,8 @@ class SearchService:
             if cached and now - cached[0] < CACHE_SECONDS:
                 return cached[1], SourceStatus(status="ok", count=len(cached[1]), cached=True,
                     has_more=cached[2] is not None, end_reason=cached[3], metadata_warning=cached[4]), cached[2]
+            if self.check_fetch is not None:
+                self.check_fetch(platform)
             if now < self._cooldown[platform]:
                 raise ProviderError("cooldown", "検索先が混雑または利用制限中です。しばらく待って再試行してください。")
             if platform == "niconico":
@@ -361,6 +382,8 @@ class SearchService:
                 **({"publishedAfter": after, "publishedBefore": before} if after else {}),
             }, headers={"X-Goog-Api-Key": self._youtube_key})
         else:
+            if self.before_fetch is not None:
+                self.before_fetch(platform)
             response = await self.client.get(NICONICO_ENDPOINT, params={
                 "q": query,
                 **({"targets": "title,description,tags"} if query else {}),
@@ -371,16 +394,19 @@ class SearchService:
                 "_context": "video-cross-search-classroom",
                 **({"filters[startTime][gte]": after, "filters[startTime][lte]": before} if after else {}),
             })
+        return self.response_payload(platform, response)
+
+    def response_payload(self, platform, response, operation="search"):
+        """別APIの枠エラーを検索の日次枠へ誤って適用しない。"""
         if response.status_code == 503 and platform == "niconico":
             # ニコニコ公式の指定：503の後は5分以上待つ。
-            self._cooldown[platform] = time.monotonic() + 300
-            raise ProviderError("busy", "ニコニコ動画が混雑しています。5分後に再試行してください。")
+            until = self._block(platform, "busy", 300, operation)
+            raise ProviderError("busy", "ニコニコ動画が混雑しています。5分後に再試行してください。", retry_at=until, reason="busy")
         if response.status_code == 429:
             # Retry-After秒があれば尊重する。未指定は最低60秒待つ。
-            retry_after = response.headers.get("Retry-After", "")
-            seconds = int(retry_after) if retry_after.isdigit() else 60
-            self._cooldown[platform] = time.monotonic() + max(60, seconds)
-            raise ProviderError("rate_limited", "検索先の利用制限に達しました。時間を空けて再試行してください。")
+            seconds = retry_seconds(response.headers.get("Retry-After", ""))
+            until = self._block(platform, "rate_limited", seconds, operation)
+            raise ProviderError("rate_limited", "取得先の利用制限に達しました。時間を空けて再試行してください。", retry_at=until, reason="rate_limited")
         if response.status_code in (400, 401, 403) and platform == "youtube":
             reason = ""
             try:
@@ -388,9 +414,13 @@ class SearchService:
             except (ValueError, KeyError, IndexError, TypeError):
                 pass
             if reason in ("quotaExceeded", "dailyLimitExceeded"):
-                if self.on_quota_exceeded is not None:
-                    self.on_quota_exceeded()
-                raise ProviderError("quota_exceeded", "YouTube検索の利用枠に達しました。利用枠の回復を待ってください。")
+                if operation != "search":
+                    raise ProviderError("video_quota_exceeded", "YouTubeの動画情報の利用枠に達しました。検索用の残量とは別の枠です。")
+                until = self.on_quota_exceeded() if self.on_quota_exceeded is not None else None
+                raise ProviderError("quota_exceeded", "YouTube検索の利用枠に達しました。利用枠の回復を待ってください。",
+                                    retry_at=until, reason="provider_daily_limit")
+            if reason == "videoChartNotFound":
+                raise ProviderError("chart_unavailable", "指定した日本・ジャンルの人気チャートを取得できませんでした。")
             raise ProviderError("configuration_error", "YouTubeに接続できません。APIキー・APIの有効化・キーの制限設定を確認してください。")
         if response.status_code == 400:
             raise ProviderError("query_rejected", "検索先がキーワードを受け付けませんでした。別の言葉で検索してください。")
@@ -403,3 +433,11 @@ class SearchService:
         if not isinstance(payload, dict):
             raise ProviderError("invalid_response", "検索先から正しい形式の結果を取得できませんでした。")
         return payload
+
+    def _block(self, platform, reason, seconds, operation):
+        until = (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
+        if operation == "search":
+            self._cooldown[platform] = time.monotonic() + seconds
+        if self.on_block is not None:
+            self.on_block(platform, reason, until, operation)
+        return until

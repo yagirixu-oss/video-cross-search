@@ -14,6 +14,16 @@
 <body>
   <header class="header">
     <a class="brand" href="#home"><span class="brand-icon" aria-hidden="true">▶</span> Video Cross Search</a>
+    <details id="usage" class="usage">
+      <summary><span id="usage-summary" role="status">YouTube検索：確認中</span></summary>
+      <div class="usage-details">
+        <p id="usage-counts"></p><p id="usage-sites"></p>
+        <p>このアプリの記録による目安です。別PC・別アプリの使用分は含みません。</p>
+        <p>1回の検索や追加表示で、複数回のAPI要求を使う場合があります。人気チャートや動画情報の取得は別の枠です。</p>
+        <a href="https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas" target="_blank" rel="noopener noreferrer">Google Cloudで使用量を確認 ↗</a>
+        <a href="#settings">利用枠の設定</a>
+      </div>
+    </details>
     <span id="app-version" class="prototype"></span>
   </header>
   <nav id="navigation" class="navigation" aria-label="メインメニュー" hidden>
@@ -31,8 +41,8 @@
         <label>ジャンル<select id="home-genre"><option value="all">すべて</option><option value="music">音楽</option><option value="game">ゲーム</option></select></label>
       </div>
       <section class="home-feed" aria-labelledby="popular-title">
-      <div class="feed-heading"><h2 id="popular-title">最近30日の人気動画</h2><button id="home-refresh" type="button">人気動画を更新</button></div>
-      <p class="description">最近30日に公開された動画を、各サイトの再生数順で取得しています。</p>
+      <div class="feed-heading"><h2 id="popular-title">人気動画からピックアップ</h2><button id="home-refresh" type="button">別の動画を表示</button></div>
+      <p class="description">YouTube：日本の人気チャート／ニコニコ：直近30日の再生数上位。YouTubeのチャートは音楽・映画・ゲーム系が対象です。</p>
       <p id="home-status" class="notice" role="status"></p>
       <div id="home-warnings" class="warnings" hidden></div>
       <div id="home-grid" class="video-grid"></div>
@@ -51,7 +61,7 @@
       <h1 id="search-title">動画を検索</h1>
       <form id="search-form" class="search-form" role="search">
         <label for="query">キーワード</label>
-        <div class="search-controls"><input id="query" type="search" maxlength="100" required placeholder="例：太鼓の達人、初音ミク"><button type="submit">検索</button></div>
+        <div class="search-controls"><input id="query" type="search" maxlength="100" required placeholder="例：太鼓の達人、初音ミク"><button id="search-submit" type="submit">検索</button></div>
         <div class="toolbar">
           <label>対象サイト<select name="target"><option value="all">両方</option><option value="youtube">YouTube</option><option value="niconico">ニコニコ</option></select></label>
           <label>並び順<select name="sort"><option value="default">標準</option><option value="newest">新しい順</option><option value="views">再生数が多い順</option></select></label>
@@ -62,9 +72,11 @@
         <label class="check-label"><input id="search-personalized" type="checkbox"> 履歴を検索に反映する</label>
         <p class="notice">条件は検索ボタンで反映します。標準はYouTubeが関連度順、ニコニコが再生数順。履歴の補正は標準順で使えます。動画・ショートの分類は推定です。</p>
       </form>
+      <p id="search-limit" class="notice" role="status"></p>
       <p id="search-status" class="notice" role="status"></p>
       <div id="search-warnings" class="warnings" hidden></div>
       <div id="search-grid" class="video-grid"></div>
+      <p id="search-continuation" class="notice"></p>
       <div class="pagination"><button id="search-more" type="button" hidden>もっと見る</button><button id="search-retry" type="button" hidden>失敗したサイトを再試行</button></div>
     </section>
     <section id="view-library" class="view" hidden aria-labelledby="library-title">
@@ -100,6 +112,10 @@
         <p class="notice"><a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Google Cloudの認証情報を開く ↗</a>。YouTube Data API v3を有効にしたプロジェクトのキーを使います。キーはOSの資格情報ストアに保存し、画面には再表示しません。後で設定する場合は、先にニコニコを利用できます。</p>
       </div>
       <form id="settings-form" class="panel">
+        <h2>検索APIの利用枠</h2>
+        <label for="youtube-search-daily-limit">YouTube検索の日次上限（要求回数）</label>
+        <input id="youtube-search-daily-limit" name="youtube_search_daily_limit" type="number" min="1" max="1000000" step="1" required>
+        <p class="notice">初期値は100です。Google Cloudで別の割当を確認した場合だけ合わせてください。Google Cloudの上限を変更する設定ではありません。</p>
         <h2>動画カードの操作</h2>
         <label for="default-video-action">動画をクリックしたとき</label>
         <select id="default-video-action" name="default_video_action"><option value="internal">アプリ内で再生する</option><option value="external">元サイトで開く</option></select>

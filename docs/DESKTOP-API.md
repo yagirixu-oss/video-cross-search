@@ -19,13 +19,14 @@
 | メソッド・パス | 入力と動作 |
 | --- | --- |
 | GET /api/settings | 設定、キー設定済みか、保存先、好みのgeneration、版。キー本体は返さない。 |
-| PATCH /api/settings | onboarding_complete、record_open、record_playback、recommendations、personalized_searchの必要なboolと、default_video_action=internal/external。開き方の変更だけでは推薦・記録許可を無効化しない。 |
+| PATCH /api/settings | onboarding_complete、record_open、record_playback、recommendations、personalized_searchの必要なboolと、default_video_action=internal/external、youtube_search_daily_limit=1～1000000の整数（初期値100）。開き方の変更だけでは推薦・記録許可を無効化しない。 |
 | PUT /api/settings/youtube-key | `{"key":"本人のキー"}`。カテゴリAPIで接続確認後、OSの資格情報ストアへ保存。失敗時は既存設定を保持。 |
 | DELETE /api/settings/youtube-key | キーを削除。履歴・いいね・保存は残す。古いキーの候補・検索キャッシュは破棄。 |
+| GET /api/usage | DBから検索の使用数・残り目安・制限理由・解除予定を返す。外部通信なし。 |
 | GET /api/genres | all、music、gameと表示名。 |
 | GET /api/search | q・target・sort・period・youtube_format・personalized・cursor・genre。単独サイトでも合計12本を目標に不足分を補充。検索補正の信号は履歴だけ。 |
 | GET /api/home | target=all/youtube/niconico、genre=all/music/game、feed=auto/popular/personalized、任意のpage。外部API検索は行わず、候補と更新要否を返す。 |
-| POST /api/home/refresh | target、genre、feed、mode=auto/manual。候補がない・期限切れ・手動更新時に取得。同条件60秒の連打制限とホーム共有のYouTube検索20回/日を適用。 |
+| POST /api/home/refresh | target、genre、feed、mode=auto/manual。人気は初回・6時間経過時に候補取得。manualで保存候補を入れ替え、autoは閲覧中の順序を保持。候補内の入れ替えに60秒待ちはない。おすすめ検索は20回/日と全体の日次枠の両方を適用。 |
 | GET /api/library | kind=liked/saved、任意のpage。24件ずつ。期限切れの動画情報だけID照会で更新。 |
 | PUT /api/library/{platform}/{video_id} | liked、savedの必要なboolとexpected_revision。反転命令ではなく希望する状態を送る。 |
 | GET /api/history | 件数と最新100件。OSユーザーのプロフィールで本人を区別。 |
@@ -65,3 +66,13 @@ libraryのunavailable_metadataは情報を再確認できなかったID。登録
 通常検索は片側成功なら200＋サイト別エラー、全対象失敗なら502。ホームは利用できる前回候補とnoticeを返す場合がある。
 HTTPエラーの文字列はdetail、認証・保存等はerror.message。入力値、APIキー、外部の生エラー本文は返さない。
 ログは処理種別と伏せたコードを中心にし、検索語やタイトルを含めない。
+
+## 検索の利用枠
+
+GET /api/usageはserver_time、youtube_search、niconico_searchを返す。YouTubeにはstatus、estimated=true、used、limit、remaining_estimate、reset_at、blocked_until、reason、home_used、home_limitを含む。キー未設定はstatus=unconfigured、残量null。ニコニコには未公開の日次残量を作らない。
+日付はAmerica/Los_Angeles、日時はUTC。画面でローカル時刻に変換する。使用数はsearch.list送信直前にSQLiteで原子的に予約する。キャッシュ・未表示候補・videos.listは計数しない。
+SourceStatusにretry_at、reason、buffered_countを追加。local_daily_limit、provider_daily_limit、rate_limited、busyを区別する。古いquota_exceededコードとの互換を維持する。
+検索が一部制限中でも、元のtargetと続き位置を保持して取得可能なサイト・候補だけ返す。
+
+人気は日本向けvideos.listチャートとニコニコ30日上位を、各サイト・ジャンル最大50本、6時間キャッシュする。表示順を固定し、同じGET/ページの再送で一巡を二重に進めない。preserve_listing=trueの応答は既存の追加表示を差し替えず、状態だけ更新する。
+DBスキーマは5。更新前バックアップを作り、既存の設定・履歴・登録・api_usageを引き継ぐ。

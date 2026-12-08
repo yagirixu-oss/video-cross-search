@@ -10,7 +10,7 @@ from typing import Literal
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt
 from starlette.responses import JSONResponse
 
 from . import VERSION
@@ -31,6 +31,7 @@ class SettingsChange(BaseModel):
     recommendations: StrictBool | None = None
     personalized_search: StrictBool | None = None
     default_video_action: Literal["internal", "external"] | None = None
+    youtube_search_daily_limit: StrictInt | None = Field(default=None, ge=1, le=1_000_000)
 
 
 class KeyChange(BaseModel):
@@ -130,6 +131,10 @@ def install_desktop(application, runtime):
         if previous["personalized_search"] and not result["personalized_search"]:
             request.app.state.personal_search.forget(runtime.profile_id)
         return {"settings": result, "generation": runtime.database.generation()[0]}
+
+    @router.get("/api/usage")
+    def usage():
+        return runtime.quota.status(bool(runtime.youtube_key))
 
     @router.put("/api/settings/youtube-key")
     async def set_key(payload: KeyChange, request: Request):

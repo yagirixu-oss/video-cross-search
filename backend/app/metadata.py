@@ -81,39 +81,7 @@ class MetadataService:
         payload = response.json()
         if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
             raise ValueError("Invalid metadata response")
-        by_id = {item["id"]: item for item in payload["items"]
-                 if isinstance(item, dict) and isinstance(item.get("id"), str)}
-        for video, video_id in zip(videos, ids):
-            item = by_id.get(video_id)
-            if item is None:
-                continue
-            snippet = item.get("snippet")
-            stats = item.get("statistics")
-            if isinstance(snippet, dict):
-                video.native_genre = text_or_none(snippet.get("categoryId"))
-                video.author_name = text_or_none(snippet.get("channelTitle")) or video.author_name
-                video.author_id = text_or_none(snippet.get("channelId")) or video.author_id
-                video.published_at = date_or_none(snippet.get("publishedAt")) or video.published_at
-            if isinstance(stats, dict):
-                video.view_count = count_or_none(stats.get("viewCount"))
-            details = item.get("contentDetails")
-            video.duration_seconds = duration_seconds(details.get("duration")) if isinstance(details, dict) else None
-            full_title = text_or_none(snippet.get("title")) if isinstance(snippet, dict) else None
-            if full_title:
-                video.title = html.unescape(full_title)
-            images = snippet.get("thumbnails", {}) if isinstance(snippet, dict) else {}
-            if isinstance(images, dict):
-                for size in ("high", "medium", "default"):
-                    candidate = images.get(size, {})
-                    url = candidate.get("url") if isinstance(candidate, dict) else None
-                    if isinstance(url, str) and url.startswith("https://"):
-                        video.thumbnail_url = url
-                        break
-            description = snippet.get("description", "") if isinstance(snippet, dict) else ""
-            video.youtube_format, video.format_reason = classify_youtube(
-                video.duration_seconds, full_title or video.title, description
-            )
-            video.metadata_fetched_at = datetime.now(timezone.utc)
+        apply_youtube_metadata(videos, payload)
 
     async def _niconico_name(self, video: Video) -> None:
         """検索APIが返す投稿者IDを補う。補助APIの失敗時は元のIDを保持する。"""
@@ -141,3 +109,41 @@ class MetadataService:
                 video.metadata_fetched_at = datetime.now(timezone.utc)
             except (httpx.HTTPError, ElementTree.ParseError, ValueError):
                 return
+
+
+def apply_youtube_metadata(videos, payload):
+    """検索のID照会と人気チャートの同じ項目を、通信せず共通形式へ整形する。"""
+    by_id = {item["id"]: item for item in payload["items"]
+             if isinstance(item, dict) and isinstance(item.get("id"), str)}
+    for video in videos:
+        video_id = video.id.split(":", 1)[1]
+        item = by_id.get(video_id)
+        if item is None:
+            continue
+        snippet = item.get("snippet")
+        stats = item.get("statistics")
+        if isinstance(snippet, dict):
+            video.native_genre = text_or_none(snippet.get("categoryId"))
+            video.author_name = text_or_none(snippet.get("channelTitle")) or video.author_name
+            video.author_id = text_or_none(snippet.get("channelId")) or video.author_id
+            video.published_at = date_or_none(snippet.get("publishedAt")) or video.published_at
+        if isinstance(stats, dict):
+            video.view_count = count_or_none(stats.get("viewCount"))
+        details = item.get("contentDetails")
+        video.duration_seconds = duration_seconds(details.get("duration")) if isinstance(details, dict) else None
+        full_title = text_or_none(snippet.get("title")) if isinstance(snippet, dict) else None
+        if full_title:
+            video.title = html.unescape(full_title)
+        images = snippet.get("thumbnails", {}) if isinstance(snippet, dict) else {}
+        if isinstance(images, dict):
+            for size in ("high", "medium", "default"):
+                candidate = images.get(size, {})
+                url = candidate.get("url") if isinstance(candidate, dict) else None
+                if isinstance(url, str) and url.startswith("https://"):
+                    video.thumbnail_url = url
+                    break
+        description = snippet.get("description", "") if isinstance(snippet, dict) else ""
+        video.youtube_format, video.format_reason = classify_youtube(
+            video.duration_seconds, full_title or video.title, description
+        )
+        video.metadata_fetched_at = datetime.now(timezone.utc)

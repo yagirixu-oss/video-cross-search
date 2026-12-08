@@ -1,5 +1,11 @@
 /* API通信を一か所へまとめ、起動券・Cookie・エラーを画面から分離する。 */
 let csrf = "";
+const requestListeners = new Set();
+
+export function subscribeRequests(listener) {
+  requestListeners.add(listener);
+  return () => requestListeners.delete(listener);
+}
 
 export async function request(path, options = {}) {
   const { acceptStatuses = [], timeout = 15000, signal, ...fetchOptions } = options;
@@ -34,6 +40,7 @@ export async function request(path, options = {}) {
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", abort);
+    for (const listener of requestListeners) listener(path);
   }
 }
 

@@ -8,7 +8,8 @@ from .credentials import CredentialError, CredentialStore
 from .database import Database, utc_now
 from .history import DesktopHistory
 from .library import LibraryRepository
-from .recommendations import QuotaTracker, RecommendationService
+from .recommendations import RecommendationService
+from .quota import QuotaTracker
 from .session import Sessions
 
 
@@ -26,6 +27,8 @@ class DesktopRuntime:
         self.library.store([])
         with self.database.connect(write=True) as connection:
             connection.execute("DELETE FROM recommendation_batches WHERE expires_at<=?", (utc_now(),))
+            connection.execute("DELETE FROM popular_pools WHERE expires_at<=?", (utc_now(),))
+            connection.execute("DELETE FROM popular_rotations WHERE condition_key NOT IN (SELECT condition_hash FROM recommendation_batches WHERE mode='popular')")
         self.quota = QuotaTracker(self.database)
         self.home = None
         self.sessions = Sessions(origin, self.profile_id)
@@ -46,6 +49,8 @@ class DesktopRuntime:
         search.missing_key_message = "設定画面でYouTube APIキーを登録すると、YouTubeも利用できます。"
         search.before_fetch = self.quota.reserve
         search.on_quota_exceeded = self.quota.quota_exceeded
+        search.check_fetch = self.quota.check
+        search.on_block = self.quota.block
         self.home = RecommendationService(self, search)
 
     def replace_key(self, application, value):
@@ -63,4 +68,6 @@ class DesktopRuntime:
         with self.database.connect(write=True) as connection:
             self.database.invalidate(connection, purge=True)
             connection.execute("DELETE FROM recommendation_batches")
+            connection.execute("DELETE FROM popular_pools WHERE provider='youtube'")
+            connection.execute("DELETE FROM popular_rotations")
 
