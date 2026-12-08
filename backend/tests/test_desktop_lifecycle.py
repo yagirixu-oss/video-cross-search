@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from app.main import create_app
 from app.search import SearchService, ProviderError
-from desktop.database import Database, SCHEMA_VERSION
+from desktop.database import Database, SCHEMA_VERSION, utc_now
 from desktop.recommendations import QuotaTracker, PURPOSE
 from test_desktop_foundation import ORIGIN, Vault, runtime_at, sign_in, event
 from test_desktop_features import sample, upstream_log
@@ -62,7 +62,8 @@ def test_schema_update_backups_previous_state_and_preserves_preferences(tmp_path
     # 実際の初期開発版と同じ列・版へ戻し、新版起動での移行を確認。
     with runtime.database.connect(write=True) as connection:
         connection.execute("ALTER TABLE history_events DROP COLUMN metadata_expires_at")
-        connection.execute("DELETE FROM schema_migrations WHERE version=2")
+        connection.execute("ALTER TABLE local_profile DROP COLUMN home_reset_generation")
+        connection.execute("DELETE FROM schema_migrations WHERE version>=2")
         connection.execute("INSERT OR IGNORE INTO schema_migrations VALUES (1,'2026-12-08T00:00:00+00:00')")
         connection.execute("PRAGMA user_version=1")
     Database(runtime.paths.database).initialize()
@@ -71,6 +72,33 @@ def test_schema_update_backups_previous_state_and_preserves_preferences(tmp_path
         assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     with sqlite3.connect(runtime.paths.backup) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+
+
+def test_schema_two_upgrade_preserves_records_and_separates_home_reset(tmp_path):
+    runtime = runtime_at(tmp_path)
+    runtime.database.update_settings({"record_open": False, "recommendations": True})
+    runtime.history.add(runtime.profile_id, [event()])
+    profile = runtime.profile_id
+    generation = runtime.database.generation()
+    with runtime.database.connect(write=True) as connection:
+        connection.execute("ALTER TABLE local_profile DROP COLUMN home_reset_generation")
+        connection.execute("DELETE FROM schema_migrations WHERE version=3")
+        connection.execute("INSERT OR IGNORE INTO schema_migrations VALUES (2,?)", (utc_now(),))
+        connection.execute("PRAGMA user_version=2")
+    runtime.database.initialize()
+    assert runtime.database.profile_id() == profile
+    assert runtime.database.generation() == generation
+    assert runtime.database.home_reset_generation() == 0
+    assert runtime.database.settings()["record_open"] is False
+    assert runtime.database.settings()["recommendations"] is True
+    assert len(runtime.history.read(profile)) == 1
+    with sqlite3.connect(runtime.paths.backup) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+    connection.close()
+    runtime.history.clear(profile)
+    assert runtime.database.home_reset_generation() == 1
+    runtime.database.initialize()
+    assert runtime.database.home_reset_generation() == 1
 
 
 def test_quota_resets_at_pacific_midnight_instead_of_japan_midnight(tmp_path):

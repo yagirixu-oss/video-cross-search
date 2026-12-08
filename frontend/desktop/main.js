@@ -1,6 +1,7 @@
 import { initialize, request, send, query } from "./api.js";
 import { Cards } from "./cards.js";
 import { PlayerController } from "./player.js";
+import { synchronizeHomeFocus } from "./home-focus.js";
 
 const $ = selector => document.querySelector(selector);
 const state = {
@@ -300,12 +301,9 @@ function bind() {
     for (const section of document.querySelectorAll(".view")) section.hidden = true;
     notify("アプリを終了しました。このタブを閉じられます。次回は起動用ファイルから開いてください。");
   }, event.currentTarget));
-  window.addEventListener("focus", () => void safely(async () => {
-    if (!state.initialized || state.view !== "home") return;
-    const data = await request("/api/settings");
-    state.settings = data.settings;
-    if (state.home && data.generation !== state.home.generation) await loadHome({ auto: false });
-  }));
+  window.addEventListener("focus", () => void safely(() => synchronizeHomeFocus(
+    state, () => request("/api/settings"), () => loadHome({ auto: false })
+  )));
 }
 
 void safely(async () => {

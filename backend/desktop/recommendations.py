@@ -5,7 +5,7 @@ import json
 import re
 import secrets
 import unicodedata
-from collections import Counter
+from collections import Counter, OrderedDict
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
@@ -22,6 +22,7 @@ from .library import PageTokens
 PURPOSE = ContextVar("video_search_purpose", default="search")
 REFRESH_SECONDS = 6 * 3600
 RECOMMENDATION_LIMIT = 20
+HOME_SNAPSHOT_LIMIT = 128
 
 
 class QuotaTracker:
@@ -145,6 +146,7 @@ class RecommendationService:
         self.search = search
         self.pages = PageTokens()
         self.lock = asyncio.Lock()
+        self.snapshots = OrderedDict()
 
     def profile(self):
         if not self.runtime.database.settings()["recommendations"]:
@@ -156,13 +158,55 @@ class RecommendationService:
     def condition(target, genre, mode):
         return hashlib.sha256(json.dumps([target, genre, mode]).encode()).hexdigest()
 
+    def _remember_snapshot(self, target, genre, videos, response, expires_at):
+        """今見ている候補と順番を固定し、別のホーム再計算から切り離す。"""
+        now = datetime.now(timezone.utc)
+        reset = response["home_reset_generation"]
+        for identifier, snapshot in list(self.snapshots.items()):
+            if snapshot["expires_at"] <= now.isoformat() or snapshot["response"]["home_reset_generation"] != reset:
+                self.snapshots.pop(identifier, None)
+        expiry = min(now + timedelta(minutes=30), datetime.fromisoformat(expires_at))
+        for video in videos:
+            if video.metadata_fetched_at:
+                expiry = min(expiry, video.metadata_fetched_at + timedelta(days=30))
+        identifier = secrets.token_urlsafe(24)
+        self.snapshots[identifier] = {
+            "target": target, "genre": genre, "videos": videos,
+            "response": response, "expires_at": expiry.isoformat(),
+        }
+        while len(self.snapshots) > HOME_SNAPSHOT_LIMIT:
+            self.snapshots.popitem(last=False)
+        return identifier
+
+    def _snapshot_page(self, identifier, target, genre, offset):
+        """履歴の追加では続行し、削除・反映設定変更・期限切れでは旧候補を返さない。"""
+        snapshot = self.snapshots.get(identifier)
+        if not snapshot or snapshot["expires_at"] <= utc_now():
+            self.snapshots.pop(identifier, None)
+            raise HTTPException(410, "続きを表示する期限が切れました。ホームを開き直してください。")
+        if snapshot["target"] != target or snapshot["genre"] != genre or type(offset) is not int or offset < 0:
+            raise HTTPException(410, "表示条件が変わりました。ホームを開き直してください。")
+        response = snapshot["response"]
+        if response["home_reset_generation"] != self.runtime.database.home_reset_generation():
+            self.snapshots.pop(identifier, None)
+            raise HTTPException(409, "履歴・設定が変更されました。ホームを開き直してください。")
+        videos = snapshot["videos"]
+        selected = videos[offset:offset + 12]
+        next_page = self.pages.encode({"snapshot": identifier, "offset": offset + 12}) if offset + 12 < len(videos) else None
+        return {**response, "items": self.runtime.library.decorate(selected), "next_page": next_page,
+                "reasons": {video.id: response["reasons"][video.id] for video in selected if video.id in response["reasons"]},
+                "recommendation_requests": self.runtime.quota.used()}
+
     def get(self, target="all", genre="all", page=None):
         preference = self.profile()
+        if page:
+            token = self.pages.decode(page)
+            return self._snapshot_page(token.get("snapshot"), target, genre, token.get("offset"))
         mode = "personalized" if preference["count"] and preference["seeds"] else "popular"
         notice = "好みから検索する話題を選べなかったため、人気動画を表示します。" if preference["count"] and not preference["seeds"] else ""
         key = self.condition(target, genre, mode)
         generation = self.runtime.database.generation()[0]
-        offset = 0
+        reset_generation = self.runtime.database.home_reset_generation()
         with self.runtime.database.connect() as connection:
             row = connection.execute("SELECT * FROM recommendation_batches WHERE condition_hash=? AND expires_at>? ORDER BY fetched_at DESC LIMIT 1",
                                      (key, utc_now())).fetchone()
@@ -174,17 +218,14 @@ class RecommendationService:
                    for value in copied):
                 with self.runtime.database.connect(write=True) as connection:
                     connection.execute("DELETE FROM recommendation_batches WHERE batch_id=?", (row["batch_id"],))
+                for identifier, snapshot in list(self.snapshots.items()):
+                    if snapshot["response"]["batch_id"] == row["batch_id"]:
+                        self.snapshots.pop(identifier, None)
                 row = None
-        if page:
-            token = self.pages.decode(page)
-            if token.get("generation") != generation:
-                raise HTTPException(409, "好みの情報が変わりました。ホームを開き直してください。")
-            if not row or token.get("batch") != row["batch_id"] or token.get("condition") != key:
-                raise HTTPException(410, "ホームの候補が更新されました。最初から表示してください。")
-            offset = token["offset"]
         if not row:
             return {"mode": mode, "items": [], "sources": {}, "next_page": None,
                     "generation": generation, "refresh_due": True, "fetched_at": None, "ranked_at": None,
+                    "home_reset_generation": reset_generation,
                     "batch_id": None, "reasons": {}, "notice": notice, "recommendation_requests": self.runtime.quota.used()}
         data = json.loads(row["payload"])
         videos = [Video.model_validate(value) for value in data["videos"]]
@@ -205,15 +246,15 @@ class RecommendationService:
             by_id = {video.id: video for video in videos}
             videos = [by_id[identifier] for identifier in data["order"] if identifier in by_id]
             reasons = data.get("reasons", {})
-        selected = videos[offset:offset + 12]
-        next_page = self.pages.encode({"batch": row["batch_id"], "condition": key, "generation": generation,
-                                       "offset": offset + 12}) if offset + 12 < len(videos) else None
         age = (datetime.now(timezone.utc) - datetime.fromisoformat(row["fetched_at"])).total_seconds()
-        return {"mode": mode, "items": self.runtime.library.decorate(selected), "sources": data["sources"],
-                "next_page": next_page, "generation": generation, "batch_id": row["batch_id"],
-                "refresh_due": age >= REFRESH_SECONDS, "fetched_at": row["fetched_at"], "ranked_at": ranked_at,
-                "reasons": {video.id: reasons[video.id] for video in selected if video.id in reasons},
-                "notice": notice, "recommendation_requests": self.runtime.quota.used()}
+        response = {
+            "mode": mode, "sources": data["sources"], "generation": generation,
+            "home_reset_generation": reset_generation, "batch_id": row["batch_id"],
+            "refresh_due": age >= REFRESH_SECONDS, "fetched_at": row["fetched_at"],
+            "ranked_at": ranked_at, "reasons": reasons, "notice": notice,
+        }
+        identifier = self._remember_snapshot(target, genre, videos, response, row["expires_at"])
+        return self._snapshot_page(identifier, target, genre, 0)
 
     async def refresh(self, target="all", genre="all", mode="auto"):
         requested_at = datetime.now(timezone.utc)

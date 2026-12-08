@@ -121,7 +121,7 @@ CSPは実際に使う自分の画面・画像・公式プレーヤーの接続�
 | テーブル | 主な列・制約 |
 | --- | --- |
 | schema_migrations | version PRIMARY KEY、applied_at、移行の識別子 |
-| local_profile | profile_id PRIMARY KEY、created_at、preference_generation、history_generation |
+| local_profile | profile_id PRIMARY KEY、created_at、preference_generation、history_generation、home_reset_generation |
 | settings | name PRIMARY KEY、型検証済みJSON値、updated_at。キー本体を格納しない。 |
 | history_events | event_id、profile_id、video_id、source、occurred_at、stored_at、seconds、action_id。出所・日時・本人で重複を管理。 |
 | library_items | profile_idとvideo_idが複合PRIMARY KEY、liked_at、saved_at、updated_at、revision。両方NULLなら登録行を除く。 |
@@ -262,7 +262,11 @@ YouTubeはsearch.listのqを省略し、type=video、order=viewCount、published
 
 履歴・いいね・保存の更新でpreference_generationを増やす。ボタン操作中の一覧は動かさず、次のホーム表示・更新で反映する。
 履歴削除や反映オフは、既存の推薦を即座に無効にする。既存ページを「続き」として再使用しない。
-他タブはフォーカス復帰時に世代を確認し、削除前のスナップショットの続きは409で拒否する。
+ホームの表示を無効にする世代はhome_reset_generationとして分離する。通常の履歴追加、いいね・保存の変更ではこの値を進めず、履歴削除・期限切れ整理、推薦設定変更、キー変更などの候補破棄時に進める。
+フォーカス復帰時はこの世代だけを確認し、通常の履歴追加によって先頭ページを再取得しない。確認応答の待機中に画面移動・追加表示・終了があった場合、古い応答を適用しない。
+削除前のスナップショットの続きは409で拒否する。新しいホーム表示では通常のpreference_generationを使って最新の好みを反映する。
+ホームの初期表示ごとに候補・並び順・推薦理由をメモリー内へ固定し、署名付きページトークンにはスナップショットIDと次の位置を入れる。別タブで再計算しても既存一覧の続きは変えない。いいね・保存の状態と利用回数はページ取得時の値を返す。
+スナップショットは最大128件、最長30分とし、候補バッチや元動画情報の期限を延長しない。期限切れ・追い出し・再起動後は410を返す。続きの取得失敗ではフロントの表示済み一覧を置き換えない。
 取得開始時の設定・世代を保存し、通信完了時に変わっていれば個人向け結果を採用しない。中止可能な未完了要求をキャンセルするが、送信済みの検索語を取り消せたとは説明しない。
 検索の履歴補正は従来の履歴だけを使う。いいね・保存も検索へ使う拡張は、今回のホーム推薦への合意とは分け、無断で追加しない。
 
@@ -344,7 +348,7 @@ APIキーの接続確認にはカテゴリ一覧等の読み取りを使い、�
 
 共通の動画は、現行Videoへnative_genre、common_genre、liked、saved、library_revisionを加える。
 APIから取得した部分、本人の評価、アプリの推定を別フィールドにし、値の由来を失わない。
-ホーム応答にはmode、items、sources、next_page、batch_id、generation、fetched_at、ranked_at、refresh_due、retry_after_secondsを含める。
+ホーム応答にはmode、items、sources、next_page、batch_id、generation、home_reset_generation、fetched_at、ranked_at、refresh_due、retry_after_secondsを含める。GET /api/settingsにもhome_reset_generationを含める。
 sourcesには各サイトのsuccess/empty/error/unconfigured、エラーコード、前回取得日時を持たせる。
 このホーム用の状態表現と、既存検索のsources.status=ok/unavailable/errorは別の契約として定義し、旧検索の値を黙って変更しない。
 個人向けが成立しない時はmode=popularと理由を返し、画面側の思い込みでpersonalizedと表示しない。
@@ -384,6 +388,7 @@ sourcesには各サイトのsuccess/empty/error/unconfigured、エラーコー�
 
 停止中のDBをSQLiteのバックアップ機能でコピーし、版番号に応じた移行をトランザクションで実行する。
 成功後だけschema_migrationsを進める。失敗はロールバックし、旧データを保持したまま起動失敗を案内する。
+スキーマ3ではlocal_profileにhome_reset_generationを初期値0で追加する。スキーマ1は2の移行を経由する。移行前のSQLiteバックアップは明示的に接続を閉じ、移行直後の履歴削除をファイルロックで妨げない。
 新しいスキーマを古いアプリで開いた場合は書き込まず、対応版の案内を出す。
 復旧用コピーは最新の成功移行前1個・最大30日を案とする。機密データとして本体DBと同じ権限にする。
 APIキーのサービス名と保存ルートを変えず、アプリフォルダーの差し替えで個人情報が消えないようにする。

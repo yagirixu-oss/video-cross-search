@@ -3,11 +3,11 @@ import json
 import secrets
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 DEFAULT_SETTINGS = {
     "onboarding_complete": False,
     "record_open": True,
@@ -22,7 +22,8 @@ SCHEMA = (
     """CREATE TABLE local_profile (
         profile_id TEXT PRIMARY KEY, created_at TEXT NOT NULL,
         preference_generation INTEGER NOT NULL DEFAULT 0,
-        history_generation INTEGER NOT NULL DEFAULT 0)""",
+        history_generation INTEGER NOT NULL DEFAULT 0,
+        home_reset_generation INTEGER NOT NULL DEFAULT 0)""",
     """CREATE TABLE settings (
         name TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)""",
     """CREATE TABLE history_events (
@@ -87,9 +88,9 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as connection:
             previous_version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if previous_version == 1:
+            if 0 < previous_version < SCHEMA_VERSION:
                 # 版更新前にSQLiteの整合したコピーを作る。旧版の原本取り込みとは別。
-                with sqlite3.connect(self.path.with_name("migration-backup.sqlite3")) as backup:
+                with closing(sqlite3.connect(self.path.with_name("migration-backup.sqlite3"))) as backup:
                     connection.backup(backup)
         with self.connect(write=True) as connection:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -104,8 +105,12 @@ class Database:
                     expiry = datetime.fromisoformat(row["stored_at"]) + timedelta(days=30)
                     connection.execute("UPDATE history_events SET metadata_expires_at=? WHERE event_id=?",
                                        (expiry.isoformat(), row["event_id"]))
-                connection.execute("INSERT INTO schema_migrations VALUES (?,?)", (SCHEMA_VERSION, utc_now()))
-                connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                connection.execute("INSERT INTO schema_migrations VALUES (?,?)", (2, utc_now()))
+                version = 2
+            if version == 2:
+                connection.execute("ALTER TABLE local_profile ADD COLUMN home_reset_generation INTEGER NOT NULL DEFAULT 0")
+                connection.execute("INSERT INTO schema_migrations VALUES (?,?)", (3, utc_now()))
+                connection.execute("PRAGMA user_version=3")
                 return
             # 初期版は空のDBだけを作る。旧DBを誤って上書きしない。
             tables = connection.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
@@ -156,6 +161,7 @@ class Database:
             raise ValueError("設定名または値が不正です。")
         with self.connect(write=True) as connection:
             changed = False
+            recommendation_changed = False
             for key, value in values.items():
                 old = connection.execute("SELECT value FROM settings WHERE name=?", (key,)).fetchone()
                 if old and json.loads(old[0]) == value:
@@ -163,8 +169,9 @@ class Database:
                 connection.execute("UPDATE settings SET value=?,updated_at=? WHERE name=?",
                                    (json.dumps(value), utc_now(), key))
                 changed = True
+                recommendation_changed |= key == "recommendations"
             if changed:
-                self.invalidate(connection, purge=values.get("recommendations") is False)
+                self.invalidate(connection, purge=recommendation_changed)
         return self.settings()
 
     @staticmethod
@@ -173,10 +180,17 @@ class Database:
         if history:
             connection.execute("UPDATE local_profile SET history_generation=history_generation+1")
         if purge:
+            # 追加された履歴と、削除・反映設定の変更を区別する。
+            # 閲覧中のホームを破棄する必要があるときだけ、この番号を進める。
+            connection.execute("UPDATE local_profile SET home_reset_generation=home_reset_generation+1")
             connection.execute("DELETE FROM recommendation_batches WHERE mode='personalized'")
 
     def generation(self):
         with self.connect() as connection:
             row = connection.execute("SELECT preference_generation,history_generation FROM local_profile").fetchone()
             return tuple(row)
+
+    def home_reset_generation(self):
+        with self.connect() as connection:
+            return connection.execute("SELECT home_reset_generation FROM local_profile").fetchone()[0]
 

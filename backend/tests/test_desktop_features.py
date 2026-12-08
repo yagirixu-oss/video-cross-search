@@ -137,7 +137,7 @@ def test_home_popular_lazy_pages_and_cache(tmp_path):
         assert runtime.quota.used() == 1
 
 
-def test_home_signal_changes_reuse_candidates_and_invalidate_old_page(tmp_path):
+def test_home_signal_changes_reuse_candidates_and_preserve_viewed_pages(tmp_path):
     requests, transport = upstream_log()
     runtime = runtime_at(tmp_path, Vault("test-valid-key"))
     chosen = sample(30)
@@ -153,7 +153,7 @@ def test_home_signal_changes_reuse_candidates_and_invalidate_old_page(tmp_path):
         second = client.get("/api/home?target=youtube").json()
         assert second["generation"] != first["generation"]
         assert len(requests) == count
-        assert client.get("/api/home", params={"target": "youtube", "page": first["next_page"]}).status_code == 409
+        assert client.get("/api/home", params={"target": "youtube", "page": first["next_page"]}).status_code == 200
         client.patch("/api/settings", headers=headers, json={"recommendations": False})
         assert client.get("/api/home?target=youtube").json()["mode"] == "popular"
         assert client.get("/api/home?target=youtube").json()["items"] == []

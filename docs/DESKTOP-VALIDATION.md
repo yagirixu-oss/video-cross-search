@@ -54,6 +54,21 @@ iframe単位の指定は既存のHTML標準機能であり、独自の動画取�
 
 参照：[iframeのreferrerpolicy](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe#referrerpolicy)、[canPlayType](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/canPlayType)。
 
+## ホームの追加表示が履歴記録後に消える不具合（2026年12月8日）
+
+原因は、通常の履歴追加でも好みの世代が進み、フォーカス復帰時にホームの先頭ページで一覧を置き換えていたこと。
+さらに、同じ世代の変更によって続きのページも409で拒否されるため、画面側の再読み込みを止めるだけでは解消しなかった。
+
+- 修正前の回帰テストで、24本表示→元サイトを開いた履歴を記録→続きが409になることを再現した。
+- 通常の履歴・いいね・保存の追加と、履歴削除・推薦設定変更等による無効化の世代を分離した。
+- 閲覧中の候補・順番を固定し、別タブで新しい好みを使って再計算しても、既存一覧の続きを保持する。
+- バックエンド全182件、JavaScript全17件が成功。10秒記録／外部リンク記録、人気／個人向けの4条件、削除・設定変更・キー削除による無効化、期限切れ、DB移行を含む。
+- Windowsのブラウザーで、実際の画面操作により12→24本へ追加し、模擬プレーヤーの再生進行を実時間で10秒以上待った。履歴が1件へ増えても24本が残り、閉じた後も同じ順序を保ち、続きで36本になった。
+- 別のカードの外部リンクを押して履歴が2件へ増え、36本を保持した。ローカルの模擬遷移先を別タブで開いて戻った後、48本まで重複なく追加できた。途中で先頭ページへの置き換えは起きなかった。
+- この画面検証では独立したデータ領域・模擬API・模擬プレーヤーを使用した。YouTube実映像の再生や、実サイトへの新規タブ遷移を検証した結果ではない。
+- スキーマ2から3への移行で履歴・設定・好みを保持し、移行直後の履歴削除も成功。移行バックアップの接続を明示的に閉じ、Windowsでファイルロックが残る問題も修正した。
+- 修正後のWindows実行ファイルを再生成し、専用一時データで起動・セッション保護・画面配信・二重起動抑止・設定の再起動後保持・明示終了が成功した。
+
 ## 未完了・実機確認が必要なこと
 
 - Mac Intel/AppleシリコンのCIでのビルド・プロセス起動は成功。ダウンロード後の初回起動許可、Keychain、Safari・Chromeの実操作は、Macがないため未実施。
@@ -71,7 +86,7 @@ iframe単位の指定は既存のHTML標準機能であり、独自の動画取�
 cd backend
 python -m pytest tests -q
 cd ..
-node --test frontend/tests/playback.test.js
+node --test frontend/tests/playback.test.js frontend/tests/home-focus.test.js
 python -m PyInstaller --noconfirm packaging/desktop.spec
 python scripts/smoke_desktop.py dist/VideoCrossSearch/VideoCrossSearch.exe
 python scripts/package_desktop.py
@@ -87,5 +102,5 @@ Macの起動確認対象は `dist/VideoCrossSearch.app/Contents/MacOS/VideoCross
 推薦品質の実証や新発明を主張するものではない。
 
 動画情報の再確認にはYouTube videos.listとニコニコのIDフィルターを使い、削除・非公開・通信失敗を取得成功とみなさない。
-古い情報を履歴へコピーしても元の期限を延長しない。スキーマ2への移行は元DBの整合したコピーを作り、トランザクションで更新する。
+古い情報を履歴へコピーしても元の期限を延長しない。スキーマ3への移行は元DBの整合したコピーを作り、トランザクションで更新する。
 配布の入口は専用ランチャー、旧版の `uvicorn app.main:app` は既存試作用として保持している。

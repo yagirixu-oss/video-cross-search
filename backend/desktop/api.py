@@ -113,7 +113,8 @@ def install_desktop(application, runtime):
     def settings():
         return {"settings": runtime.database.settings(), "youtube_configured": bool(runtime.youtube_key),
                 "credential_error": runtime.credential_error, "app_version": VERSION,
-                "data_directory": str(runtime.paths.data), "generation": runtime.database.generation()[0]}
+                "data_directory": str(runtime.paths.data), "generation": runtime.database.generation()[0],
+                "home_reset_generation": runtime.database.home_reset_generation()}
 
     @router.patch("/api/settings")
     def change_settings(payload: SettingsChange, request: Request):

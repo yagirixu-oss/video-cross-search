@@ -47,8 +47,8 @@ jobs:
       - name: Backend tests
         working-directory: backend
         run: python -m pytest tests -q
-      - name: Playback timing tests
-        run: node --test frontend/tests/playback.test.js
+      - name: Frontend regression tests
+        run: node --test frontend/tests/playback.test.js frontend/tests/home-focus.test.js
       - name: Build application
         run: python -m PyInstaller --noconfirm packaging/desktop.spec
       - name: Packaged startup and restart
