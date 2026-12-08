@@ -2,6 +2,25 @@
 
 YouTubeとニコニコ動画を同じ画面で扱う授業制作です。
 
+## アプリ配布版（1.0.0-dev）
+
+起動用ファイルからブラウザーを開く版を追加しました。初回設定、OSの資格情報ストアへのAPIキー保存、
+ジャンル絞り込み、独立したいいね・保存、履歴・いいね・保存によるホームのおすすめを利用できます。
+既存の検索対象・並び順・期間・Shorts候補・ページ送り・履歴補正は引き継いでいます。
+
+- [配布版の手順](docs/DESKTOP-GUIDE.md)
+- [検証済みの範囲と残る確認](docs/DESKTOP-VALIDATION.md)
+- [承認済み要件](docs/REQUIREMENTS.md)／[外部仕様](docs/design/EXTERNAL-SPEC.md)／[内部仕様](docs/design/INTERNAL-SPEC.md)
+- [Windows・Macのビルド](https://github.com/yagirixu-oss/video-cross-search/actions/workflows/desktop.yml)
+
+GitHubの「Code → Download ZIP」はソースです。Python不要で動く配布物は、成功したDesktop packagesのArtifactsにあるOS別ZIPです。
+Macの実操作と個人キー方式の提供元条件など、未確認事項を含む動作確認用の版です。完成判定は上の検証記録で管理します。
+
+開発環境ではPython 3.13.13で `backend/requirements-desktop.lock` をインストールし、backendから
+`python -m desktop.launcher` を実行します。ビルドはルートから `python -m PyInstaller --noconfirm packaging/desktop.spec`、
+検証は `python scripts/smoke_desktop.py dist/VideoCrossSearch/VideoCrossSearch.exe`（Windows）です。
+旧版のuvicorn起動は、以下の手順で引き続き利用できます。
+
 ## 初めて使う人・共有する人へ
 
 **[共有・起動手順書](docs/SHARING.md)** に、公開リポジトリの共有、ZIP取得、Python環境の作成、YouTubeキーの設定、起動、困ったときの対処をまとめています。

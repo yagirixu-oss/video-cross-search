@@ -1,0 +1,165 @@
+"""配布版DBの版管理と、短いトランザクションの共通処理。"""
+import json
+import secrets
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+SCHEMA_VERSION = 2
+DEFAULT_SETTINGS = {
+    "onboarding_complete": False,
+    "record_open": True,
+    "record_playback": False,
+    "recommendations": False,
+    "personalized_search": False,
+}
+
+SCHEMA = (
+    """CREATE TABLE schema_migrations (
+        version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)""",
+    """CREATE TABLE local_profile (
+        profile_id TEXT PRIMARY KEY, created_at TEXT NOT NULL,
+        preference_generation INTEGER NOT NULL DEFAULT 0,
+        history_generation INTEGER NOT NULL DEFAULT 0)""",
+    """CREATE TABLE settings (
+        name TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)""",
+    """CREATE TABLE history_events (
+        event_id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL, video_id TEXT NOT NULL,
+        platform TEXT NOT NULL, title TEXT NOT NULL, author_id TEXT NOT NULL,
+        author_name TEXT NOT NULL, watched_at TEXT NOT NULL, source TEXT NOT NULL,
+        seconds REAL, stored_at TEXT NOT NULL, action_id TEXT, metadata_expires_at TEXT,
+        UNIQUE(profile_id, video_id, watched_at, source),
+        FOREIGN KEY(profile_id) REFERENCES local_profile(profile_id))""",
+    "CREATE INDEX history_time ON history_events(profile_id, watched_at DESC)",
+    """CREATE TABLE library_items (
+        profile_id TEXT NOT NULL, video_id TEXT NOT NULL,
+        liked_at TEXT, saved_at TEXT, updated_at TEXT NOT NULL, revision INTEGER NOT NULL,
+        PRIMARY KEY(profile_id, video_id),
+        FOREIGN KEY(profile_id) REFERENCES local_profile(profile_id))""",
+    """CREATE TABLE video_metadata (
+        video_id TEXT PRIMARY KEY, payload TEXT NOT NULL, provenance TEXT NOT NULL,
+        fetched_at TEXT NOT NULL, expires_at TEXT NOT NULL, availability TEXT NOT NULL)""",
+    """CREATE TABLE imported_history_metadata (
+        event_id INTEGER PRIMARY KEY REFERENCES history_events(event_id) ON DELETE CASCADE,
+        title TEXT NOT NULL, author_name TEXT NOT NULL, imported_at TEXT NOT NULL)""",
+    """CREATE TABLE recommendation_batches (
+        batch_id TEXT PRIMARY KEY, condition_hash TEXT NOT NULL, payload TEXT NOT NULL,
+        fetched_at TEXT NOT NULL, ranked_at TEXT NOT NULL,
+        generation INTEGER NOT NULL, mode TEXT NOT NULL, expires_at TEXT NOT NULL)""",
+    """CREATE TABLE recommendation_items (
+        batch_id TEXT NOT NULL REFERENCES recommendation_batches(batch_id) ON DELETE CASCADE,
+        video_id TEXT NOT NULL, rank INTEGER NOT NULL, reason TEXT,
+        PRIMARY KEY(batch_id, video_id))""",
+    """CREATE TABLE api_usage (
+        day TEXT NOT NULL, provider TEXT NOT NULL, purpose TEXT NOT NULL,
+        requests INTEGER NOT NULL DEFAULT 0, cooldown_until TEXT,
+        PRIMARY KEY(day, provider, purpose))""",
+)
+
+
+def utc_now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+class Database:
+    """SQLの接続・版確認を統一し、不完全な移行を正常起動にしない。"""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    @contextmanager
+    def connect(self, *, write=False):
+        connection = sqlite3.connect(self.path, timeout=5)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.execute("PRAGMA trusted_schema=OFF")
+        try:
+            if write:
+                connection.execute("BEGIN IMMEDIATE")
+            with connection:
+                yield connection
+        finally:
+            connection.close()
+
+    def initialize(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as connection:
+            previous_version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if previous_version == 1:
+                # 版更新前にSQLiteの整合したコピーを作る。旧版の原本取り込みとは別。
+                with sqlite3.connect(self.path.with_name("migration-backup.sqlite3")) as backup:
+                    connection.backup(backup)
+        with self.connect(write=True) as connection:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise RuntimeError("このデータは新しい版で保存されています。新しいアプリを起動してください。")
+            if version == SCHEMA_VERSION:
+                self.profile_id(connection)
+                return
+            if version == 1:
+                connection.execute("ALTER TABLE history_events ADD COLUMN metadata_expires_at TEXT")
+                for row in connection.execute("SELECT event_id,stored_at FROM history_events WHERE source!='takeout'").fetchall():
+                    expiry = datetime.fromisoformat(row["stored_at"]) + timedelta(days=30)
+                    connection.execute("UPDATE history_events SET metadata_expires_at=? WHERE event_id=?",
+                                       (expiry.isoformat(), row["event_id"]))
+                connection.execute("INSERT INTO schema_migrations VALUES (?,?)", (SCHEMA_VERSION, utc_now()))
+                connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                return
+            # 初期版は空のDBだけを作る。旧DBを誤って上書きしない。
+            tables = connection.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            if tables:
+                raise RuntimeError("既存DBの形式が異なります。旧版の履歴は移行画面から取り込んでください。")
+            for statement in SCHEMA:
+                connection.execute(statement)
+            now = utc_now()
+            connection.execute("INSERT INTO local_profile(profile_id, created_at) VALUES (?, ?)",
+                               (secrets.token_hex(32), now))
+            connection.executemany("INSERT INTO settings VALUES (?, ?, ?)",
+                                   [(key, json.dumps(value), now) for key, value in DEFAULT_SETTINGS.items()])
+            connection.execute("INSERT INTO schema_migrations VALUES (?, ?)", (SCHEMA_VERSION, now))
+            connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+    def profile_id(self, connection=None):
+        if connection is None:
+            with self.connect() as current:
+                return self.profile_id(current)
+        rows = connection.execute("SELECT profile_id FROM local_profile").fetchall()
+        if len(rows) != 1:
+            raise RuntimeError("個人データの所有者情報を確認できません。")
+        return rows[0][0]
+
+    def settings(self):
+        with self.connect() as connection:
+            return {row["name"]: json.loads(row["value"])
+                    for row in connection.execute("SELECT name,value FROM settings")}
+
+    def update_settings(self, values):
+        if any(key not in DEFAULT_SETTINGS or type(value) is not bool for key, value in values.items()):
+            raise ValueError("設定名または値が不正です。")
+        with self.connect(write=True) as connection:
+            changed = False
+            for key, value in values.items():
+                old = connection.execute("SELECT value FROM settings WHERE name=?", (key,)).fetchone()
+                if old and json.loads(old[0]) == value:
+                    continue
+                connection.execute("UPDATE settings SET value=?,updated_at=? WHERE name=?",
+                                   (json.dumps(value), utc_now(), key))
+                changed = True
+            if changed:
+                self.invalidate(connection, purge=values.get("recommendations") is False)
+        return self.settings()
+
+    @staticmethod
+    def invalidate(connection, *, history=False, purge=False):
+        connection.execute("UPDATE local_profile SET preference_generation=preference_generation+1")
+        if history:
+            connection.execute("UPDATE local_profile SET history_generation=history_generation+1")
+        if purge:
+            connection.execute("DELETE FROM recommendation_batches WHERE mode='personalized'")
+
+    def generation(self):
+        with self.connect() as connection:
+            row = connection.execute("SELECT preference_generation,history_generation FROM local_profile").fetchone()
+            return tuple(row)
+

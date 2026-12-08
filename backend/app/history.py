@@ -18,6 +18,9 @@ TOKEN_PATTERN = re.compile(r"[a-f0-9]{64}")
 # ── 本人のブラウザと日時・URLを確認する ─────────────────
 def owner_from(request: Request) -> str:
     """【根幹】推測困難なブラウザ専用キーをハッシュ化し、別の人の履歴と分離する。"""
+    desktop_owner = getattr(request.state, "desktop_owner", None)
+    if desktop_owner is not None:
+        return desktop_owner
     token = request.headers.get("x-history-token", "")
     if not TOKEN_PATTERN.fullmatch(token):
         raise HTTPException(401, "履歴の利用をこのブラウザで開始してください。")

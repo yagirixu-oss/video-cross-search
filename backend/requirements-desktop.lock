@@ -1,0 +1,175 @@
+altgraph==0.17.5
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   macholib
+    #   pyinstaller
+annotated-doc==0.0.7
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   fastapi
+annotated-types==0.8.0
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   pydantic
+anyio==4.16.0
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   fastapi
+    #   httpx
+    #   starlette
+certifi==2026.11.20
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   httpcore
+    #   httpx
+cffi==2.1.1 ; platform_python_implementation != 'PyPy' and sys_platform == 'linux'
+    # via cryptography
+click==8.5.1
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   uvicorn
+colorama==0.4.6 ; sys_platform == 'win32'
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   pytest
+cryptography==51.0.1 ; sys_platform == 'linux'
+    # via secretstorage
+fastapi==0.165.2
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   -r backend/requirements.txt
+h11==0.16.0
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   httpcore
+    #   uvicorn
+httpcore==1.0.9
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   httpx
+httpx==0.29.0
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   -r backend/requirements.txt
+idna==3.21
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   anyio
+    #   httpx
+iniconfig==2.3.1
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   pytest
+jaraco-classes==3.4.0
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   keyring
+jaraco-context==6.1.2
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   keyring
+jaraco-functools==4.6.0
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   keyring
+jeepney==0.9.0 ; sys_platform == 'linux'
+    # via
+    #   keyring
+    #   secretstorage
+keyring==25.7.0
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   -r backend/requirements-desktop.txt
+macholib==1.16.4 ; sys_platform == 'darwin'
+    # via pyinstaller
+more-itertools==11.2.1
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   jaraco-classes
+    #   jaraco-functools
+opentelemetry-api==1.46.1
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   fastapi
+packaging==26.4
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   pyinstaller
+    #   pyinstaller-hooks-contrib
+    #   pytest
+pefile==2024.8.26 ; sys_platform == 'win32'
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   pyinstaller
+pluggy==1.7.0
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   pytest
+pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'
+    # via cffi
+pydantic==2.14.4
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   -r backend/requirements.txt
+    #   fastapi
+pydantic-core==2.50.5
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   pydantic
+pygments==2.21.0
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   pytest
+pyinstaller==6.22.3
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   -r backend/requirements-build.txt
+pyinstaller-hooks-contrib==2026.11
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   pyinstaller
+pytest==9.2.0
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   -r backend/requirements-dev.txt
+python-dotenv==1.2.4
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   -r backend/requirements.txt
+pywin32-ctypes==0.2.3 ; sys_platform == 'win32'
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   keyring
+    #   pyinstaller
+secretstorage==3.5.0 ; sys_platform == 'linux'
+    # via keyring
+setuptools==84.2.1
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   pyinstaller
+starlette==1.10.0
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   fastapi
+typing-extensions==4.16.0
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   anyio
+    #   fastapi
+    #   opentelemetry-api
+    #   pydantic
+    #   pydantic-core
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   fastapi
+    #   pydantic
+tzdata==2026.6
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   -r backend/requirements-desktop.txt
+uvicorn==0.56.0
+    # via
+    #   -c .build-cache/build-constraints.txt
+    #   -r backend/requirements.txt

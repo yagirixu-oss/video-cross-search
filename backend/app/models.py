@@ -21,6 +21,11 @@ class Video(BaseModel):
     duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False, description="YouTubeの再生時間（秒）。未取得はnull")
     youtube_format: Literal["shorts", "regular", "unknown"] | None = Field(default=None, description="YouTubeの推定分類。ニコニコはnull")
     format_reason: str | None = Field(default=None, description="推定の根拠。YouTube公式の分類ではない")
+    native_genre: str | None = None
+    common_genre: Literal["music", "game"] | None = None
+    liked: bool = False
+    saved: bool = False
+    library_revision: int = 0
 
 
     @model_validator(mode="after")

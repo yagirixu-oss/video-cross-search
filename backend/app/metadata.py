@@ -1,5 +1,6 @@
 """動画の追加情報を補完する。検索成功と追加情報の取得失敗は分けて扱う。"""
 import asyncio
+import html
 from datetime import datetime, timezone
 from xml.etree import ElementTree
 
@@ -89,6 +90,7 @@ class MetadataService:
             snippet = item.get("snippet")
             stats = item.get("statistics")
             if isinstance(snippet, dict):
+                video.native_genre = text_or_none(snippet.get("categoryId"))
                 video.author_name = text_or_none(snippet.get("channelTitle")) or video.author_name
                 video.author_id = text_or_none(snippet.get("channelId")) or video.author_id
                 video.published_at = date_or_none(snippet.get("publishedAt")) or video.published_at
@@ -97,6 +99,16 @@ class MetadataService:
             details = item.get("contentDetails")
             video.duration_seconds = duration_seconds(details.get("duration")) if isinstance(details, dict) else None
             full_title = text_or_none(snippet.get("title")) if isinstance(snippet, dict) else None
+            if full_title:
+                video.title = html.unescape(full_title)
+            images = snippet.get("thumbnails", {}) if isinstance(snippet, dict) else {}
+            if isinstance(images, dict):
+                for size in ("high", "medium", "default"):
+                    candidate = images.get(size, {})
+                    url = candidate.get("url") if isinstance(candidate, dict) else None
+                    if isinstance(url, str) and url.startswith("https://"):
+                        video.thumbnail_url = url
+                        break
             description = snippet.get("description", "") if isinstance(snippet, dict) else ""
             video.youtube_format, video.format_reason = classify_youtube(
                 video.duration_seconds, full_title or video.title, description

@@ -3,6 +3,10 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
+.venv-*/
+.build-cache/
+build/
+.test-data/
 venv/
 # 秘密情報はGitHubに送らない
 .env

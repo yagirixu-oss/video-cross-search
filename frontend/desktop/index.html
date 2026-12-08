@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="app-version" content="1.0.0-dev">
+  <meta name="asset-version" content="__ASSET_VERSION__">
+  <title>Video Cross Search</title>
+  <link rel="icon" href="/ui/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/ui/styles.css?v=__ASSET_VERSION__">
+  <link rel="stylesheet" href="/ui/desktop/desktop.css?v=__ASSET_VERSION__">
+  <script type="module" src="/ui/desktop/main.js?v=__ASSET_VERSION__"></script>
+</head>
+<body>
+  <header class="header">
+    <a class="brand" href="#home"><span class="brand-icon" aria-hidden="true">▶</span> Video Cross Search</a>
+    <span id="app-version" class="prototype"></span>
+  </header>
+  <nav id="navigation" class="navigation" aria-label="メインメニュー" hidden>
+    <a href="#home">ホーム</a><a href="#search">検索</a><a href="#liked">いいね</a>
+    <a href="#saved">保存</a><a href="#history">履歴 <span id="history-count"></span></a><a href="#settings">設定</a>
+  </nav>
+  <main>
+    <p id="message" class="message" role="status" aria-live="polite">起動を確認しています…</p>
+    <section id="view-home" class="view" hidden aria-labelledby="home-title">
+      <p class="eyebrow">TWO PLATFORMS, ONE VIEW</p>
+      <h1 id="home-title">最近30日の人気動画</h1>
+      <p id="home-description" class="description">YouTubeとニコニコ動画を、同じ画面で。</p>
+      <div class="toolbar">
+        <label>対象サイト<select id="home-target"><option value="all">両方</option><option value="youtube">YouTube</option><option value="niconico">ニコニコ</option></select></label>
+        <label>ジャンル<select id="home-genre"><option value="all">すべて</option><option value="music">音楽</option><option value="game">ゲーム</option></select></label>
+        <button id="home-refresh" type="button">おすすめを更新</button>
+      </div>
+      <p id="home-status" class="notice" role="status"></p>
+      <div id="home-warnings" class="warnings" hidden></div>
+      <div id="home-grid" class="video-grid"></div>
+      <div class="pagination"><button id="home-more" type="button" hidden>さらに表示</button></div>
+    </section>
+    <section id="view-search" class="view" hidden aria-labelledby="search-title">
+      <h1 id="search-title">動画を検索</h1>
+      <form id="search-form" class="search-form" role="search">
+        <label for="query">キーワード</label>
+        <div class="search-controls"><input id="query" type="search" maxlength="100" required placeholder="例：太鼓の達人、初音ミク"><button type="submit">検索</button></div>
+        <div class="toolbar">
+          <label>対象サイト<select name="target"><option value="all">両方</option><option value="youtube">YouTube</option><option value="niconico">ニコニコ</option></select></label>
+          <label>並び順<select name="sort"><option value="default">標準</option><option value="newest">新しい順</option><option value="views">再生数が多い順</option></select></label>
+          <label>投稿期間<select name="period"><option value="all">指定なし</option><option value="week">最近7日</option><option value="month">最近30日</option><option value="year">最近365日</option></select></label>
+          <label>ジャンル<select name="genre"><option value="all">すべて</option><option value="music">音楽</option><option value="game">ゲーム</option></select></label>
+          <label>YouTubeの種類<select name="youtube_format"><option value="all">すべて</option><option value="regular">通常動画候補</option><option value="shorts">ショート候補</option><option value="unknown">未判定</option></select></label>
+        </div>
+        <label class="check-label"><input id="search-personalized" type="checkbox"> 履歴を検索に反映する</label>
+        <p class="notice">条件は検索ボタンで反映します。標準はYouTubeが関連度順、ニコニコが再生数順。履歴の補正は標準順で使えます。動画・ショートの分類は推定です。</p>
+      </form>
+      <p id="search-status" class="notice" role="status"></p>
+      <div id="search-warnings" class="warnings" hidden></div>
+      <div id="search-grid" class="video-grid"></div>
+      <div class="pagination"><button id="search-more" type="button" hidden>もっと見る</button><button id="search-retry" type="button" hidden>失敗したサイトを再試行</button></div>
+    </section>
+    <section id="view-library" class="view" hidden aria-labelledby="library-title">
+      <h1 id="library-title">保存した動画</h1>
+      <p class="description">このアプリで登録した動画です。元サイトの評価や再生リストとは別に管理します。</p>
+      <p id="library-status" class="notice" role="status"></p>
+      <div id="library-grid" class="video-grid"></div>
+      <div class="pagination"><button id="library-more" type="button" hidden>さらに表示</button></div>
+    </section>
+    <section id="view-history" class="view" hidden aria-labelledby="history-title">
+      <h1 id="history-title">視聴履歴を管理</h1>
+      <p class="description">元サイトを開いた記録と、再生の記録を区別します。元サイトで何秒見たかは確認できません。</p>
+      <p><a href="#settings">記録・おすすめの設定を変更する</a></p>
+      <div class="panel">
+        <label for="takeout-file">Google Takeoutの視聴履歴JSON（10MiB以内）</label>
+        <input id="takeout-file" type="file" accept=".json,application/json">
+        <button id="takeout-import" type="button">履歴を取り込む</button>
+        <p class="notice"><a href="https://takeout.google.com/" target="_blank" rel="noopener noreferrer">Google Takeout ↗</a>でYouTubeの履歴をJSON形式で書き出し、展開したwatch-history.jsonを選びます。自動同期は行いません。</p>
+      </div>
+      <p class="notice">保存は最新5000件、表示は最新100件、推薦の集計は最新1000件まで。アプリで記録した履歴は30日間保持します。</p>
+      <div class="toolbar"><button id="history-refresh" type="button">履歴一覧を再読み込み</button><button id="history-delete" class="danger" type="button">このアプリの履歴を削除</button></div>
+      <p id="history-status" role="status"></p><ol id="history-list" class="history-list"></ol>
+    </section>
+    <section id="view-settings" class="view" hidden aria-labelledby="settings-title">
+      <h1 id="settings-title">設定</h1>
+      <p class="description">自分のPCで使うアプリです。利用者ごとにYouTube APIキーを用意します。</p>
+      <div class="panel">
+        <h2>YouTube APIキー</h2>
+        <p id="key-status" role="status"></p>
+        <label for="api-key">新しいAPIキー</label>
+        <input id="api-key" type="password" autocomplete="off" spellcheck="false" maxlength="256">
+        <div class="toolbar"><button id="key-save" type="button">接続を確認して保存</button><button id="key-delete" class="secondary" type="button">保存したキーを削除</button></div>
+        <p class="notice"><a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Google Cloudの認証情報を開く ↗</a>。YouTube Data API v3を有効にしたプロジェクトのキーを使います。キーはOSの資格情報ストアに保存し、画面には再表示しません。後で設定する場合は、先にニコニコを利用できます。</p>
+      </div>
+      <form id="settings-form" class="panel">
+        <h2>履歴と好みの反映</h2>
+        <p>履歴・いいね・保存はこのPCに保存します。ホームのおすすめをオンにすると、3つの情報から話題を選び、その話題を検索語として各サイトのAPIへ送ります。履歴ファイル全体は送信しません。</p>
+        <label class="check-label"><input name="record_open" type="checkbox"> 元サイトを開いた履歴を記録する</label>
+        <label class="check-label"><input name="record_playback" type="checkbox"> アプリ内のYouTube再生を記録する（再生が進んだ累計10秒）</label>
+        <label class="check-label"><input name="recommendations" type="checkbox"> 履歴・いいね・保存をホームのおすすめに反映する</label>
+        <label class="check-label"><input name="personalized_search" type="checkbox"> 検索に履歴を反映する</label>
+        <p class="notice">おすすめをオフにすると人気動画を表示します。設定をオフにしただけでは記録は削除されません。ニコニコの視聴は「見たと記録」で本人が記録します。</p>
+        <button type="submit">設定を保存してホームへ</button>
+      </form>
+      <details class="panel">
+        <summary>旧版から、このPCの履歴を引き継ぐ</summary>
+        <p>旧アプリを終了してから、旧版と同じブラウザ・127.0.0.1:8000で開いてください。旧版のbackend/data/private/history.sqlite3を選びます。元のファイルは変更しません。</p>
+        <label for="legacy-file">旧版の履歴DB（50MiB以内）</label><input id="legacy-file" type="file" accept=".sqlite3">
+        <button id="legacy-preview" type="button">移行できる件数を確認</button><p id="legacy-status" role="status"></p>
+        <button id="legacy-commit" type="button" hidden>確認した本人の履歴を取り込む</button>
+      </details>
+      <div class="panel"><h2>保存先と終了</h2><p id="data-directory" class="storage-path"></p><p>ブラウザを変えても、同じPCの同じOSユーザーのデータを使います。タブを閉じてもアプリは起動したままです。</p><button id="app-quit" type="button">アプリを終了</button></div>
+    </section>
+  </main>
+  <dialog id="desktop-player" aria-labelledby="desktop-player-title">
+    <div class="toolbar"><h2 id="desktop-player-title"></h2><button id="player-close" type="button">閉じる</button></div>
+    <div id="desktop-player-host"></div><p id="desktop-player-message" role="status"></p>
+    <a id="player-original" target="_blank" rel="noopener noreferrer">元サイトで開く ↗</a>
+  </dialog>
+  <footer>Video Cross Search · <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube利用規約</a> · <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Googleプライバシーポリシー</a> · <a href="#settings">データの取り扱い</a></footer>
+</body>
+</html>

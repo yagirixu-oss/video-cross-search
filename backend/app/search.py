@@ -16,6 +16,7 @@ from .pagination import CursorCodec, PLATFORMS, NICO_MAX_OFFSET
 from .filters import SearchPeriod, publication_window
 from .metadata import MetadataService, date_or_none, count_or_none, text_or_none
 from .youtube_format import YouTubeFormat
+from .genres import Genre, GenreCatalog, GenreLookupError, NICO_GENRES
 
 # ── 外部APIの接続先と、この授業制作での制限 ──────────────
 YOUTUBE_ENDPOINT = "https://www.googleapis.com/youtube/v3/search"
@@ -69,6 +70,7 @@ class SearchResponse(BaseModel):
     preference_reasons: dict[str, str] = Field(default_factory=dict)
     max_per_site: int = PER_SITE
     youtube_format: YouTubeFormat = "all"
+    genre: Genre = "all"
 
 
 class ProviderError(Exception):
@@ -150,6 +152,7 @@ def parse_niconico(payload: dict, limit: int = PER_SITE) -> list[Video]:
             video_url=f"https://www.nicovideo.jp/watch/{video_id}",
             published_at=date_or_none(item.get("startTime")),
             view_count=count_or_none(item.get("viewCounter")),
+            native_genre=text_or_none(item.get("genre")),
             author_id=("user:" + str(item["userId"]) if count_or_none(item.get("userId"))
                        else "channel:" + str(item["channelId"]) if count_or_none(item.get("channelId")) else None),
             metadata_fetched_at=datetime.now(timezone.utc),
@@ -172,21 +175,25 @@ class SearchService:
         self._nico_ready_at = 0.0
         self._cursors = CursorCodec()
         self._metadata = MetadataService(client, youtube_key)
+        self.genres = GenreCatalog(client, youtube_key)
+        self.before_fetch = None
+        self.missing_key_message = "YouTube検索はまだ設定されていません。APIキーを設定してサーバーを再起動してください。"
+        self.on_quota_exceeded = None
 
     async def search(self, query: str, cursor: str | None = None, target: SearchTarget = "all",
                      sort: SearchSort = "default", period: SearchPeriod = "all", page_size: int = PER_SITE,
-                     youtube_format: YouTubeFormat = "all") -> SearchResponse:
+                     youtube_format: YouTubeFormat = "all", genre: Genre = "all") -> SearchResponse:
         """【根幹】続き位置から検索し、成功したサイトだけ次の位置へ進める。"""
         selected = list(PLATFORMS) if target == "all" else [target]
         if cursor is not None:
-            positions, active, after, before = self._cursors.decode(cursor, query, target, sort, period, youtube_format)
+            positions, active, after, before = self._cursors.decode(cursor, query, target, sort, period, youtube_format, genre)
         else:
             positions = {"youtube": "" if "youtube" in selected else None,
                          "niconico": 0 if "niconico" in selected else None}
             active = selected
             after, before = publication_window(period)
         results = await asyncio.gather(*(
-            self._run(platform, query, positions[platform], platform in active, platform in selected, sort, after, before, page_size)
+            self._run(platform, query, positions[platform], platform in active, platform in selected, sort, after, before, page_size, genre)
             for platform in PLATFORMS
         ))
         # ── 【根幹】共通キャッシュは元の候補を保持し、返すページだけを絞る ──
@@ -216,14 +223,15 @@ class SearchService:
         return SearchResponse(
             query=query, target=target, sort=sort, videos=videos, sources=sources, max_per_site=page_size,
             period=period, published_after=after, published_before=before, youtube_format=youtube_format,
+            genre=genre,
             partial=any(source.selected and source.status != "ok" for source in sources.values()),
-            next_cursor=self._cursors.encode(query, positions, remaining, target, sort, period, after, before, youtube_format),
+            next_cursor=self._cursors.encode(query, positions, remaining, target, sort, period, after, before, youtube_format, genre),
             # 全体の続き位置を保存しつつ、失敗したサイトだけを再試行できる。
-            retry_cursor=self._cursors.encode(query, positions, failed, target, sort, period, after, before, youtube_format),
+            retry_cursor=self._cursors.encode(query, positions, failed, target, sort, period, after, before, youtube_format, genre),
         )
 
     async def _run(self, platform: Platform, query: str, position, requested: bool, selected: bool = True,
-                   sort: SearchSort = "default", after=None, before=None, page_size=PER_SITE):
+                   sort: SearchSort = "default", after=None, before=None, page_size=PER_SITE, genre="all"):
         """終了したサイトは呼ばず、失敗は現在位置を保持したまま返す。"""
         # 【根幹】対象外はキー確認やキャッシュ参照より前に終了し、外部通信しない。
         if not selected:
@@ -231,25 +239,27 @@ class SearchService:
         if platform == "youtube" and not self._youtube_key:
             return [], SourceStatus(status="unavailable", code="not_configured",
                 requested=requested,
-                message="YouTube検索はまだ設定されていません。APIキーを設定してサーバーを再起動してください。"), None
+                message=self.missing_key_message), None
         if not requested or position is None:
             return [], SourceStatus(status="ok", requested=False, has_more=position is not None), position
         try:
-            return await asyncio.wait_for(self._search_locked(platform, query, position, sort, after, before, page_size), REQUEST_DEADLINE)
+            return await asyncio.wait_for(self._search_locked(platform, query, position, sort, after, before, page_size, genre), REQUEST_DEADLINE)
         except (asyncio.TimeoutError, httpx.TimeoutException):
             error = ProviderError("timeout", "検索先の応答が時間内に返りませんでした。少し待って再試行してください。")
         except httpx.RequestError:
             error = ProviderError("connection_error", "検索先に接続できませんでした。通信状態を確認してください。")
         except ProviderError as exc:
             error = exc
+        except GenreLookupError as exc:
+            error = ProviderError("genre_unavailable", str(exc))
         # 外部の本文や例外文字列は返さない。秘密情報を画面へ流さないため。
         return [], SourceStatus(status="error", code=error.code, message=error.message, has_more=True), position
 
-    async def _search_locked(self, platform: Platform, query: str, position, sort: SearchSort = "default", after=None, before=None, page_size=PER_SITE):
+    async def _search_locked(self, platform: Platform, query: str, position, sort: SearchSort = "default", after=None, before=None, page_size=PER_SITE, genre="all"):
         """同じサイトへの接続を直列化し、重複検索・混雑時の連続アクセスを防ぐ。"""
         async with self._locks[platform]:
             # 【根幹】並び順の異なるページを同じキャッシュとして返さない。
-            cache_key = (platform, query, position, sort, after, before, page_size)
+            cache_key = (platform, query, position, sort, after, before, page_size, genre)
             now = time.monotonic()
             cached = self._cache.get(cache_key)
             if cached and now - cached[0] < CACHE_SECONDS:
@@ -262,7 +272,7 @@ class SearchService:
                 await asyncio.sleep(max(0, self._nico_ready_at - time.monotonic()))
             started = time.monotonic()
             try:
-                payload = await self._fetch(platform, query, position, sort, after, before, page_size)
+                payload = await self._fetch(platform, query, position, sort, after, before, page_size, genre)
             finally:
                 if platform == "niconico":
                     elapsed = time.monotonic() - started
@@ -270,6 +280,8 @@ class SearchService:
             videos = parse_youtube(payload, page_size) if platform == "youtube" else parse_niconico(payload, page_size)
             next_position, end_reason = self._next_position(platform, payload, position)
             metadata_warning = await self._metadata.enrich(platform, videos)
+            for video in videos:
+                video.common_genre = self.genres.common(platform, video.native_genre)
             self._cache[cache_key] = (time.monotonic(), videos, next_position, end_reason, metadata_warning)
             self._cache.move_to_end(cache_key)
             while len(self._cache) > CACHE_ENTRIES:
@@ -298,13 +310,49 @@ class SearchService:
             return None, "offset_limit"
         return next_offset, None
 
-    async def _fetch(self, platform: Platform, query: str, position, sort: SearchSort = "default", after=None, before=None, page_size=PER_SITE) -> dict:
+    async def lookup(self, platform, identifiers):
+        """保存一覧の期限切れ情報だけを、最大50件のID照会で更新する。"""
+        if not identifiers:
+            return []
+        identifiers = identifiers[:50]
+        async with self._locks[platform]:
+            if time.monotonic() < self._cooldown[platform]:
+                raise ProviderError("cooldown", "検索先の待機時間中です。")
+            if platform == "youtube":
+                if not self._youtube_key:
+                    return []
+                videos = [Video(id="youtube:" + key, platform="youtube", title=key,
+                                video_url="https://www.youtube.com/watch?v=" + key,
+                                thumbnail_url="/static/youtube-placeholder.svg") for key in identifiers]
+                await self.genres.youtube_id("music")
+                await self._metadata._youtube(videos)
+                videos = [video for video in videos if video.metadata_fetched_at is not None]
+            else:
+                await asyncio.sleep(max(0, self._nico_ready_at - time.monotonic()))
+                started = time.monotonic()
+                try:
+                    payload = await self._fetch("niconico", "", 0, page_size=len(identifiers), identifiers=identifiers)
+                finally:
+                    self._nico_ready_at = time.monotonic() + max(1.0, time.monotonic() - started)
+                videos = [video for video in parse_niconico(payload, len(identifiers))
+                          if video.id.split(":", 1)[1] in identifiers]
+                await self._metadata.enrich("niconico", videos)
+            for video in videos:
+                video.common_genre = self.genres.common(platform, video.native_genre)
+            return videos
+
+    async def _fetch(self, platform: Platform, query: str, position, sort: SearchSort = "default", after=None, before=None, page_size=PER_SITE, genre="all", identifiers=None) -> dict:
         """外部APIへGETを1回送る。自動リトライで利用枠を消費しない。"""
         if platform == "youtube":
+            category = await self.genres.youtube_id(genre)
+            if self.before_fetch is not None:
+                self.before_fetch(platform)
             # APIキーはURLのクエリに載せず、GoogleのAPIキーヘッダーで送る。
             # 通常6件、履歴を使う場合は候補18件。次ページの先読みはしない。
             response = await self.client.get(YOUTUBE_ENDPOINT, params={
-                "part": "snippet", "type": "video", "q": query, "maxResults": page_size,
+                "part": "snippet", "type": "video", "maxResults": page_size,
+                **({"q": query} if query else {}),
+                **({"videoCategoryId": category} if category else {}),
                 "order": SORT_ORDERS[platform][sort], "relevanceLanguage": "ja", "regionCode": "JP",
                 "safeSearch": "moderate",
                 **({"pageToken": position} if position else {}),
@@ -312,8 +360,11 @@ class SearchService:
             }, headers={"X-Goog-Api-Key": self._youtube_key})
         else:
             response = await self.client.get(NICONICO_ENDPOINT, params={
-                "q": query, "targets": "title,description,tags",
-                "fields": "contentId,title,thumbnailUrl,startTime,viewCounter,userId,channelId",
+                "q": query,
+                **({"targets": "title,description,tags"} if query else {}),
+                "fields": "contentId,title,thumbnailUrl,startTime,viewCounter,userId,channelId,genre",
+                **({f"filters[contentId][{index}]": key for index, key in enumerate(identifiers)} if identifiers else {}),
+                **({"filters[genre][0]": NICO_GENRES[genre]} if genre != "all" else {}),
                 "_sort": SORT_ORDERS[platform][sort], "_limit": page_size, "_offset": position,
                 "_context": "video-cross-search-classroom",
                 **({"filters[startTime][gte]": after, "filters[startTime][lte]": before} if after else {}),
@@ -335,6 +386,8 @@ class SearchService:
             except (ValueError, KeyError, IndexError, TypeError):
                 pass
             if reason in ("quotaExceeded", "dailyLimitExceeded"):
+                if self.on_quota_exceeded is not None:
+                    self.on_quota_exceeded()
                 raise ProviderError("quota_exceeded", "YouTube検索の利用枠に達しました。利用枠の回復を待ってください。")
             raise ProviderError("configuration_error", "YouTubeに接続できません。APIキー・APIの有効化・キーの制限設定を確認してください。")
         if response.status_code == 400:

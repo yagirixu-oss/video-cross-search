@@ -86,6 +86,9 @@ def history_router() -> APIRouter:
     def record_card_open(payload: CardOpen, request: Request):
         """【根幹】開いた記録として保存し、60秒以内の連打は同じ1件にまとめる。"""
         owner = owner_from(request)
+        desktop = getattr(request.app.state, "desktop", None)
+        if desktop and not desktop.database.settings()["record_open"]:
+            raise HTTPException(409, "元サイトを開いた履歴の記録はオフです。")
         event = {**payload.model_dump(), "platform": payload.video_id.split(":", 1)[0]}
         # 外部APIへの追加通信はしない。カードに表示済みの情報だけを利用する。
         return request.app.state.history.add_open(owner, event)
@@ -95,7 +98,8 @@ def history_router() -> APIRouter:
         """埋込可否・子供向け指定を公式APIで確認する。確認できない動画は追跡しない。"""
         if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
             raise HTTPException(422, "動画IDが不正です。")
-        owner = owner_from(request) if request.headers.get("x-history-token") else None
+        desktop = getattr(request.app.state, "desktop", None)
+        owner = owner_from(request) if desktop or request.headers.get("x-history-token") else None
         service = request.app.state.search_service
         if not service._youtube_key:
             raise HTTPException(503, "YouTube APIキーが未設定です。元サイトで視聴してください。")
@@ -114,6 +118,8 @@ def history_router() -> APIRouter:
         except (httpx.HTTPError, ValueError, TypeError, AttributeError):
             raise HTTPException(502, "再生情報を取得できませんでした。元サイトで視聴できます。") from None
         allowed = status.get("madeForKids") is False and status.get("embeddable") is True
+        if desktop and not desktop.database.settings()["record_playback"]:
+            allowed = False
         permit = None
         if allowed and owner:
             permit = secrets.token_urlsafe(32)
@@ -122,6 +128,8 @@ def history_router() -> APIRouter:
                 "author_id": str(snippet.get("channelId", ""))[:200],
                 "author_name": str(snippet.get("channelTitle", ""))[:200],
                 "watched_at": datetime.now(timezone.utc).isoformat()}
+            if desktop:
+                permits[permit]["recording_generation"] = desktop.recording_generation
             while len(permits) > 256:
                 permits.popitem(last=False)
         return {"embeddable": status.get("embeddable") is True, "tracking_allowed": allowed,
@@ -132,6 +140,10 @@ def history_router() -> APIRouter:
         """再生中の10秒経過後に1件だけ保存する。別人の許可や期限切れは拒否する。"""
         owner = owner_from(request)
         permit = permits.get(payload.permit)
+        desktop = getattr(request.app.state, "desktop", None)
+        if desktop and (not desktop.database.settings()["record_playback"] or
+                        not permit or permit.get("recording_generation") != desktop.recording_generation):
+            raise HTTPException(410, "記録設定が変わりました。動画を開き直してください。")
         if not permit or permit["owner"] != owner or time.monotonic() - permit["created"] > 1800:
             raise HTTPException(410, "再生の記録期限が切れました。動画を開き直してください。")
         if time.monotonic() - permit["created"] < 9:
